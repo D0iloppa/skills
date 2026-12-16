@@ -4,7 +4,7 @@
 # 대상(존재하지 않는 홈은 건너뜀):
 #   doil-health    ~/.doil-health      (건강 — 암호화 필수. spool/ 은 제외: HAE 수신 임시 파일, raw/ 에 원본 사본이 남는다)
 #   doil-portfolio ~/.doil-portfolio
-#   doytale        ~/.doytale          (data/ 만)
+#   doytale        ~/.doytale          (data/ 앱 DB·이미지, play/ /doytale 스킬의 대화·그림 만 — .env·backups/·drafts/ 는 제외)
 #   sun-sang       ~/.sun-sang
 #   doil-secretary ~/.doil-secretary
 #   ai-echo        <skills>/ai-echo/mcp-server/data   (홈이 아니라 repo 안(.gitignore)에 있는 DB)
@@ -54,7 +54,7 @@ VERIFY_FILE=""
 HOME_TABLE=(
   "doil-health|DOILHEALTH_HOME|$HOME/.doil-health||spool"
   "doil-portfolio|DOILPORTFOLIO_HOME|$HOME/.doil-portfolio||"
-  "doytale|DOYTALE_HOME|$HOME/.doytale|data|"
+  "doytale|DOYTALE_HOME|$HOME/.doytale|data,play|"
   "sun-sang|SUNSANG_HOME|$HOME/.sun-sang||"
   "doil-secretary|DOILSECRETARY_HOME|$HOME/.doil-secretary||"
   "ai-echo|-|$SKILLS_ROOT/ai-echo/mcp-server/data||backup"
@@ -345,8 +345,9 @@ backup_one() { # 현재 ROW_* 변수 사용
          | gpg --batch --no-tty --yes --trust-model always --cipher-algo AES256 --encrypt --recipient "$RECIPIENT" -o "$partial"; then
       rm -f "$partial"; log "[$name] FAIL: tar|gpg"; return 1
     fi
-    # 평문이 새지 않았는지: 공개키 암호화 패킷이 있어야 한다
-    if ! gpg --batch --no-tty --list-packets "$partial" 2>/dev/null | grep -q '^:pubkey enc packet:'; then
+    # 평문이 새지 않았는지: 공개키 암호화 패킷이 있어야 한다. --list-only 가 없으면 gpg 가 복호화까지 시도해,
+    # passphrase 를 물을 수 없는 cron 에서 종료 코드 2 → 정상 파일을 지운다(2026-10~12 백업이 하나도 남지 않은 원인)
+    if ! gpg --batch --no-tty --list-only --list-packets "$partial" 2>/dev/null | grep '^:pubkey enc packet:' >/dev/null; then
       rm -f "$partial"; log "[$name] FAIL: 암호화 패킷을 확인하지 못했다"; return 1
     fi
     [ -s "$partial" ] || { rm -f "$partial"; log "[$name] FAIL: 빈 출력"; return 1; }

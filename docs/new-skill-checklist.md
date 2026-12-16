@@ -404,7 +404,7 @@ console advanced 프로필은 `disableSkillShellExecution: true`로 돈다(`agen
 - **Second look:** 레퍼런스 렌즈 → **changed**(초안 `drive/archive` → `data/backup`). DAS 이전 계획서(`docker/ai-docs/das-migration-plan.md:61`)가 `$base/backup`을 데이터와 섞지 않으려 했고 `$base`(`/mnt/wsl/das`)는 root 소유라 만들 수 없어 `data/` 아래로 했다. 기존 cron은 `[ -e /DEVELOP/.das-ok ]` 센티널로 DAS 미마운트를 거른다 → 스크립트도 `/mnt/wsl/das/.das-ok`가 없으면 쓰지 않는다. 도전자 렌즈(Erich Gamma의 관점) → kept, 프리모템: (a) DAS 미마운트 시 마운트 지점 아래 루트 디스크에 조용히 쓰는 사고 → 센티널 검사, (b) **같은 DAS**(dev·drive와 같은 디스크)라 DAS 고장 시 소스 repo와 백업이 함께 사라진다. 원본 홈은 `/dev/sdc`라 일단 분리되지만 **오프사이트 사본은 여전히 없다**(DAS 계획서도 "두 번째 사본 위치 미정"). 암호문이라 PC A나 클라우드로 복사해도 안전하다 → 사용자 결정 **[미결]**, (c) 권한 → 디렉터리 0700, 파일 0600, 스테이징은 `/dev/shm` 0700. SMB 공유가 `drive`를 포함하는지는 **[미확인]**(그래서 `drive/` 밖으로 뺐다). 재적합 렌즈(Andrej Karpathy의 관점) → kept: 기본 위치 하나, 나머지는 `--dest`.
 
 **③ 포함 범위와 보존**
-- 포함: doil-health(필수 암호화), doil-portfolio, doytale(`data/` 만), **sun-sang·doil-secretary·ai-echo도 포함**. 이유: 셋 다 사용자 개인 데이터이고 복구 수단이 없으며(복사본 1.2~1.3 MB, 비용 거의 0), 같은 암호화 경로를 쓰므로 추가 모드가 없다. `secrets/`(Notion 키 암호문과 그 AES 키)도 포함한다 — 둘이 같이 있어야 복원이 되고 아카이브가 암호화돼 있다.
+- 포함: doil-health(필수 암호화), doil-portfolio, doytale(`data/`·`play/` 만), **sun-sang·doil-secretary·ai-echo도 포함**. 이유: 셋 다 사용자 개인 데이터이고 복구 수단이 없으며(복사본 1.2~1.3 MB, 비용 거의 0), 같은 암호화 경로를 쓰므로 추가 모드가 없다. `secrets/`(Notion 키 암호문과 그 AES 키)도 포함한다 — 둘이 같이 있어야 복원이 되고 아카이브가 암호화돼 있다.
 - 보존: **최근 14개 + 월별 대표 6개**(매일 cron 기준 2주 + 6개월). 새 파일이 이전과 같은 내용이면 만들지 않는다. Second look: 도전자 렌즈 → kept(늦게 발견되는 손상 시나리오에 월별 층이 필요, 비용은 월 1개), 재적합 렌즈 → kept(단일 개수로 줄이면 3주 뒤 발견되는 문제를 못 되돌림; 추가 코드 약 10줄).
 
 ### 4-3. 스크립트
@@ -415,7 +415,7 @@ console advanced 프로필은 `disableSkillShellExecution: true`로 돈다(`agen
 |----|------------------------------------------|------|
 | doil-health | `~/.doil-health` (`DOILHEALTH_HOME`) | 전체 |
 | doil-portfolio | `~/.doil-portfolio` (`DOILPORTFOLIO_HOME`) | 전체 |
-| doytale | `~/.doytale` (`DOYTALE_HOME`) | `data/` 만 |
+| doytale | `~/.doytale` (`DOYTALE_HOME`) | `data/`(앱)·`play/`(/doytale 스킬의 대화·그림) 만 |
 | sun-sang | `~/.sun-sang` (`SUNSANG_HOME`) | 전체 |
 | doil-secretary | `~/.doil-secretary` (`DOILSECRETARY_HOME`) | 전체 |
 | ai-echo | `<skills>/ai-echo/mcp-server/data` | `backup/` 제외 |
@@ -452,7 +452,7 @@ mkdir -p ~/restore-tmp && gpg --decrypt <파일> | tar -x -C ~/restore-tmp     #
 # 해당 스킬을 쓰는 세션·console 작업이 없을 때: mv ~/.<홈> ~/.<홈>.broken-$(date +%F) && cp -a ~/restore-tmp/<홈> ~/.<홈>
 ```
 
-doytale는 `data/`만 보관하므로 홈 전체를 `mv`하지 말고 `~/.doytale/data`만 되돌린다. ai-echo는 홈이 아니라 `skills/ai-echo/mcp-server/data/`로 복원한다.
+doytale는 `data/`·`play/`만 보관하므로 홈 전체를 `mv`하지 말고 `~/.doytale/data`·`~/.doytale/play`만 되돌린다. ai-echo는 홈이 아니라 `skills/ai-echo/mcp-server/data/`로 복원한다.
 
 복원된 SQLite는 단일 파일(`journal_mode=DELETE`)이고 dJinn이 열 때 다시 WAL로 바꾼다. 복원 후 `~/restore-tmp`는 지운다(평문).
 
