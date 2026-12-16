@@ -1,0 +1,21 @@
+---
+name: tmp-clean
+description: 에이전트 임시공간(Orca 첨부·붙여넣기 이미지·drops, /tmp/claude-* 세션 scratchpad, 테스트 잔여물)을 확인하고 필요 없는 파일을 지워 용량을 확보한다. "임시용량 처리해줘", "임시파일 정리", "첨부파일 정리", "/tmp 용량", "임시공간 정리" 류에서 트리거된다. "보기만/얼마나 차지해" 요청이면 scan에서 멈춘다.
+---
+
+# tmp-clean
+
+CLI: `python3 ~/.claude/skills/tmp-clean/scripts/tmp_clean.py <scan|clean|delete> [--json] [--dry-run]`
+(`delete <경로>...` 는 경로를 직접 받는다.) 판정은 CLI가 한다: `safe` 묻지 않고 삭제 / `ask` 사람이 결정 / `keep` 삭제 거부(실행 중·열림·24시간 내 변경).
+
+## 흐름
+1. `scan` 실행. 분류별 크기와 safe 용량을 확인한다. "보기만" 요청이면 여기서 결과를 보고하고 끝낸다.
+2. `clean` 실행 — `safe`만 지운다(삭제 직전에 CLI가 재판정). 삭제 내역은 `~/.local/state/tmp-clean.log`에 남는다.
+3. `scan --json`으로 `ask` 항목을 크기순 상위 10개 정도 짧은 표(크기·마지막 사용·경로·이유)로 보여주고, 무엇을 지울지 도일에게 묻는다. `~/.orca/drops`는 원본이 여기뿐일 수 있으니 항상 묻는다. 묻지 않은 `ask`는 지우지 않는다.
+4. 고른 것만 `delete <경로>...`. CLI가 거부한 항목(`refused`)은 이유와 함께 알린다.
+5. 한국어로 짧게 보고: 확보한 용량, 지운 건수, 남은 ask 합계.
+
+## 주의
+- 삭제는 되돌릴 수 없다. 의심스러우면 `--dry-run`으로 먼저 보여준다.
+- 이 스킬은 CLI가 열거하는 항목만 지운다. 임의 경로를 `rm`으로 지우지 않는다.
+- 시험 시 가짜 루트: `TMP_CLEAN_BASE=<dir>` (`<dir>/home`, `<dir>/tmp`). 테스트: `python3 scripts/test_tmp_clean.py`.

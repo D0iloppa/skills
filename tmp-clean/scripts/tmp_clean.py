@@ -1,0 +1,246 @@
+#!/usr/bin/env python3
+"""에이전트 임시공간 정리 CLI. scan / clean / delete. 표준 라이브러리만 사용.
+
+루트를 가짜로 바꾸려면 TMP_CLEAN_BASE=<dir> (<dir>/home, <dir>/tmp 를 홈·/tmp 대신 쓴다).
+"""
+import argparse, json, os, re, shutil, sqlite3, sys, time
+from pathlib import Path
+
+DAY = 86400
+BASE = os.environ.get("TMP_CLEAN_BASE")
+HOME = Path(BASE, "home") if BASE else Path.home()
+TMP = Path(BASE, "tmp") if BASE else Path("/tmp")
+UID = os.getuid()
+LOG = HOME / ".local/state/tmp-clean.log"
+DOC_EXT = {".hwp", ".hwpx", ".doc", ".docx", ".xls", ".xlsx", ".ppt", ".pptx", ".pdf", ".odt", ".ods", ".odp"}
+BIG = 50 << 20  # 7일 안 된 것 중 이 이상이면 ask
+# void-ai-launcher/test/*.test.js 의 fs.mkdtempSync 접두사 (+ mkdtemp 의 6자 접미사)
+TEST_RE = re.compile(r"^(vbl-test|vv-t|vb-test|void-chrome|vbo-t)-[A-Za-z0-9]{6}$")
+CATS = {"paste": "터미널 붙여넣기 이미지", "attach": "Orca 채팅 첨부", "drops": "Orca drops(끌어놓기)",
+        "scratch": "Claude 세션 scratchpad", "testres": "테스트 잔여물"}
+
+
+def walk_stat(p):
+    """(bytes, files, newest mtime, has_doc). 심링크는 따라가지 않는다."""
+    st = os.lstat(p)
+    size, n, newest, doc = st.st_size, 1, st.st_mtime, False
+    if not os.path.isdir(p) or os.path.islink(p):
+        return size, n, newest, Path(p).suffix.lower() in DOC_EXT
+    for d, dirs, files in os.walk(p):
+        for f in dirs + files:
+            try:
+                s = os.lstat(os.path.join(d, f))
+            except OSError:
+                continue
+            size += s.st_size; n += 1; newest = max(newest, s.st_mtime)
+            doc = doc or Path(f).suffix.lower() in DOC_EXT
+    return size, n, newest, doc
+
+
+def live_haystack():
+    """실행 중 프로세스의 cmdline·environ·cwd·열린 fd 경로를 한 문자열로. 나와 내 조상은 cwd·fd만."""
+    me, anc = os.getpid(), set()
+    pid = me
+    while pid > 1:
+        anc.add(pid)
+        try:
+            pid = int(Path(f"/proc/{pid}/stat").read_text().rsplit(")", 1)[1].split()[1])
+        except Exception:
+            break
+    out = []
+    for e in os.listdir("/proc"):
+        if not e.isdigit():
+            continue
+        d = f"/proc/{e}"
+        try:
+            if int(e) not in anc:
+                for f in ("cmdline", "environ"):
+                    out.append(Path(d, f).read_bytes().replace(b"\0", b"\n").decode("utf8", "replace"))
+            out.append(os.readlink(f"{d}/cwd"))
+            for fd in os.listdir(f"{d}/fd"):
+                out.append(os.readlink(f"{d}/fd/{fd}"))
+        except OSError:
+            pass  # 남의 프로세스·이미 종료
+    return "\n".join(out)
+
+
+def claims():
+    """{upload_id: 채팅표시} 또는 None(못 읽음). Orca DB는 mode=ro 로만."""
+    try:
+        c = sqlite3.connect(f"file:{HOME}/.orca/agent-session-domain.db?mode=ro", uri=True)
+        rows = c.execute("select upload_id, session_id from agent_session_attachment_claims").fetchall()
+        out = {}
+        for up, sid in rows:
+            label = sid[:8]
+            try:
+                r = json.loads(c.execute("select record_json from agent_session_records where session_id=?", (sid,)).fetchone()[0])
+                label += " " + os.path.basename(r.get("launchDirectory", ""))
+            except Exception:
+                pass
+            out.setdefault(up, []).append(label.strip())
+        c.close()
+        return out
+    except Exception:
+        return None
+
+
+def transcript_mtime(sid):
+    """여러 Claude 설정 홈(~/.claude*)의 transcript 중 가장 늦은 mtime."""
+    best = 0
+    for h in HOME.glob(".claude*"):
+        for t in h.glob(f"projects/*/{sid}.jsonl"):
+            best = max(best, t.stat().st_mtime)
+    return best
+
+
+def candidates():
+    """(category, path) — 정해진 루트의 직계 항목만. 소켓·락·모르는 접두사는 제외."""
+    def kids(root, cat, ok=lambda n: True):
+        # /tmp 는 root 소유 sticky 디렉터리라 루트 소유자 검사 대상이 아니다(항목 소유자만 본다)
+        if os.path.islink(root) or not os.path.isdir(root) or (root != TMP and os.stat(root).st_uid != UID):
+            return
+        for n in sorted(os.listdir(root)):
+            p = os.path.join(root, n)
+            m = os.lstat(p)
+            if m.st_uid == UID and ok(n) and (os.path.islink(p) or os.path.isdir(p) or os.path.isfile(p)):
+                if not n.endswith((".lock", ".sock")):
+                    yield cat, p
+    yield from kids(TMP, "paste", lambda n: n.startswith("orca-paste-"))
+    yield from kids(TMP, "testres", lambda n: TEST_RE.match(n) and os.path.isdir(os.path.join(TMP, n)) and not os.path.islink(os.path.join(TMP, n)))
+    yield from kids(HOME / ".orca/agent-session-attachments", "attach")
+    yield from kids(HOME / ".orca/drops", "drops")
+    cl = TMP / f"claude-{UID}"
+    for proj in [p for _, p in kids(cl, "x") if os.path.isdir(p) and not os.path.islink(p)]:
+        yield from kids(proj, "scratch")
+
+
+def judge(cat, p, hay, cl, now):
+    size, n, mt, doc = walk_stat(p)
+    name = os.path.basename(p)
+    meta = {}
+    if cat == "scratch":
+        mt = max(mt, transcript_mtime(name))
+    age = (now - mt) / DAY
+    if p in hay or (cat == "scratch" and name in hay):
+        v, why = "keep", "실행 중이거나 열려 있음"
+    elif age < 1:
+        v, why = "keep", "최근 24시간 안에 바뀜"
+    elif cat == "drops":
+        v, why = "ask", "원본이 여기뿐일 수 있음(항상 사람이 결정)"
+    elif cat == "attach":
+        if cl is None:
+            v, why = "ask", "Orca DB를 못 읽어 채팅 소속을 알 수 없음"
+        elif name in cl:
+            v, why = "ask", "채팅에 속함: " + ", ".join(cl[name]); meta["chats"] = cl[name]
+        elif age >= 7:
+            v, why = "safe", "어느 채팅에도 속하지 않고 7일 넘음"
+        else:
+            v, why = ("ask", "7일 안 됨, 큼") if size >= BIG else ("keep", "7일 안 됨(Orca가 7일 뒤 정리)")
+    elif cat == "scratch" and doc:
+        v, why = "ask", "문서류(hwp/docx/xlsx/pdf 등)가 들어 있음"
+    elif age >= (1 if cat == "testres" else 7):
+        v, why = "safe", f"{int(age)}일 넘게 안 쓰임"
+    else:
+        v, why = ("ask", "7일 안 됨, 큼") if size >= BIG else ("keep", "7일 안 됨, 작음")
+    return {"path": p, "category": cat, "bytes": size, "files": n, "last_used": time.strftime("%Y-%m-%dT%H:%M:%S", time.localtime(mt)),
+            "age_days": round(age, 1), "verdict": v, "reason": why, **meta}
+
+
+def discover(only=None):
+    hay, cl, now = live_haystack(), claims(), time.time()
+    return [judge(c, p, hay, cl, now) for c, p in candidates() if only is None or p in only]
+
+
+def human(b):
+    for u in ("B", "KB", "MB", "GB"):
+        if b < 1024 or u == "GB":
+            return f"{b:.0f}{u}" if u == "B" else f"{b:.1f}{u}"
+        b /= 1024
+
+
+def cmd_scan(a):
+    items = discover()
+    cats = []
+    for c, label in CATS.items():
+        its = [i for i in items if i["category"] == c]
+        vs = {v: {"count": sum(i["verdict"] == v for i in its), "bytes": sum(i["bytes"] for i in its if i["verdict"] == v)} for v in ("safe", "ask", "keep")}
+        cats.append({"id": c, "label": label, "count": len(its), "bytes": sum(i["bytes"] for i in its),
+                     "last_used": max((i["last_used"] for i in its), default=None), "verdicts": vs})
+    safe = sum(i["bytes"] for i in items if i["verdict"] == "safe")
+    if a.json:
+        print(json.dumps({"scanned_at": time.strftime("%Y-%m-%dT%H:%M:%S"), "safe_bytes": safe, "categories": cats, "items": items}, ensure_ascii=False, indent=1))
+        return 0
+    for c in cats:
+        v = c["verdicts"]
+        print(f"{c['label']:<22}{c['count']:>5}개 {human(c['bytes']):>8}  " + "  ".join(f"{k} {v[k]['count']}/{human(v[k]['bytes'])}" for k in v))
+    print(f"\n바로 확보 가능(safe): {human(safe)}")
+    ask = sorted((i for i in items if i["verdict"] == "ask"), key=lambda i: -i["bytes"])
+    for i in ask[:10]:
+        print(f"  ask {human(i['bytes']):>8}  {i['last_used'][:10]}  {i['path']}  — {i['reason']}")
+    return 0
+
+
+def remove(p):
+    if os.path.islink(p) or not os.path.isdir(p):
+        os.unlink(p)  # 링크 자체만
+    else:
+        shutil.rmtree(p)  # 내부 심링크도 따라가지 않음
+
+
+def delete(paths, allowed, dry):
+    """삭제 직전에 다시 판정한다. 열거된 항목이 아니면(루트 밖·루트 자체·모르는 접두사) 거부."""
+    paths = [os.path.abspath(p) for p in paths]
+    found = {i["path"]: i for i in discover(set(paths))}
+    res = {"dry_run": dry, "deleted": [], "refused": [], "freed_bytes": 0}
+    for p in paths:
+        i = found.get(p)
+        if not i:
+            res["refused"].append({"path": p, "reason": "정리 대상 루트의 항목이 아님"})
+        elif i["verdict"] not in allowed:
+            res["refused"].append({"path": p, "reason": f"{i['verdict']}: {i['reason']}"})
+        else:
+            try:
+                if not dry:
+                    remove(p)
+                    LOG.parent.mkdir(parents=True, exist_ok=True)
+                    with open(LOG, "a") as f:
+                        f.write(json.dumps({"at": time.strftime("%Y-%m-%dT%H:%M:%S"), "path": p, "bytes": i["bytes"], "verdict": i["verdict"], "last_used": i["last_used"]}, ensure_ascii=False) + "\n")
+                res["deleted"].append({"path": p, "bytes": i["bytes"]}); res["freed_bytes"] += i["bytes"]
+            except OSError as e:
+                res["refused"].append({"path": p, "reason": f"삭제 실패: {e}"})
+    return res
+
+
+def report(res, as_json):
+    if as_json:
+        print(json.dumps(res, ensure_ascii=False, indent=1))
+    else:
+        tag = "삭제 예정" if res["dry_run"] else "삭제"
+        print(f"{tag} {len(res['deleted'])}건, {human(res['freed_bytes'])}")
+        for r in res["refused"]:
+            print(f"  거부 {r['path']} — {r['reason']}")
+    return 1 if res["refused"] and not res["deleted"] else 0
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser(description=__doc__)
+    sub = ap.add_subparsers(dest="cmd", required=True)
+    for n in ("scan", "clean", "delete"):
+        s = sub.add_parser(n)
+        s.add_argument("--json", action="store_true")
+        if n != "scan":
+            s.add_argument("--dry-run", action="store_true")
+        if n == "delete":
+            s.add_argument("paths", nargs="+")
+    a = ap.parse_args(argv)
+    if a.cmd == "scan":
+        return cmd_scan(a)
+    if a.cmd == "clean":
+        res = delete([i["path"] for i in discover() if i["verdict"] == "safe"], {"safe"}, a.dry_run)
+    else:
+        res = delete(a.paths, {"safe", "ask"}, a.dry_run)
+    return report(res, a.json)
+
+
+if __name__ == "__main__":
+    sys.exit(main())
