@@ -14,6 +14,7 @@
 | [`sun-sang`](https://github.com/D0iloppa/sun-sang) | `D0iloppa/sun-sang` | 탑다운+파인만 학습법 AI 튜터 — dJinn 지식트리(canonical 설명+rubric 영속화)를 근거로 사용자의 설명을 검증(grounded verify), verify_state 4상태 진척 관리, 학습 데이터는 `~/.sun-sang`에 귀속, Notion 미러링(옵션) |
 | [`doil-secretary`](./doil-secretary) | (로컬 폴더, 서브모듈 아님) | 일정/기념일/루틴 관리 AI 비서 — dJinn 그래프 카탈로그(엣지=노드 JSON 필드)에 영속화, 자동 cron/push 알림 없이 풀(pull) 기반, 반복 규칙은 결정적 코드로 전개, 데이터는 `~/.doil-secretary`에 귀속, ai-echo/sun-sang/doil-research/doil-supervise로의 연계는 큐레이션(제안)만 |
 | [`tmp-clean`](./tmp-clean) | (로컬 폴더, 서브모듈 아님) | 에이전트 임시공간(Orca 첨부·drops·붙여넣기, `/tmp/claude-*` scratchpad, 테스트 잔여물) 점검·정리 CLI — safe/ask/keep 판정, `--json` 출력 |
+| [`doytale`](./doytale) | (로컬 폴더, 서브모듈 아님) | DOYTALE 세계관·인물로 채팅에서 바로 하는 캐릭챗·스토리챗 — 연기는 그 채팅의 에이전트가, 프롬프트 조립·저장·주사위는 스크립트가. 앱 데이터는 읽기 전용, 대화는 `~/.doytale/play`에 자동 저장되어 다른 채팅에서 이어하기 |
 
 ## 설치
 
