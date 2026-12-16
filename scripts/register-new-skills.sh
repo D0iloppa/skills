@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# register-new-skills.sh — 신규 스킬(doil-health, doil-portfolio, doytale)을 사용자 환경에 등록한다.
+# register-new-skills.sh — 신규 스킬(doil-health, doil-portfolio, doytale-studio)을 사용자 환경에 등록한다.
 # 근거: skills/docs/new-skill-checklist.md (등록 5곳 중 4·5번 + 설치·repo·검증). 기본은 DRY-RUN(아무것도 쓰지 않는다).
 #
 # 단계(알파벳이 --only 약칭)
@@ -22,7 +22,7 @@
 #
 # 옵션: --profiles a,b   대상 프로필(~/ 아래 이름 또는 절대경로). 기본: 기존 스킬(sun-sang/ai-echo)이 등록된 프로필 중
 #                        mcp-shared.json 의 _excludeProfiles 를 뺀 것. 롤백은 항목이 있는 모든 ~/.claude* 프로필.
-#       --skills x,y     대상 스킬(doil-health,doil-portfolio,doytale 중). 기본 전부.
+#       --skills x,y     대상 스킬(doil-health,doil-portfolio,doytale-studio 중). 기본 전부.
 #       --force          이미 있는 다른 내용(충돌)을 교체한다. 기본은 그대로 두고 경고.
 # 종료 코드: 0 성공(dry-run 은 항상 0) / 1 사용법·환경 오류 / 3 --apply 중 실패 또는 검증 불일치
 #
@@ -45,7 +45,7 @@ BAK_TAG="bak-regnewskills"
 SKILL_TABLE=(
   "doil-health|skills/doil-health|DOILHEALTH_HOME|.doil-health|data/health.db|1"
   "doil-portfolio|skills/doil-portfolio|DOILPORTFOLIO_HOME|.doil-portfolio|data/portfolio.db|1"
-  "doytale|doytale/skill|DOYTALE_HOME|.doytale|drafts|0"
+  "doytale-studio|doytale/skill|DOYTALE_HOME|.doytale|drafts|0"
 )
 # 체크리스트 1-3: 설치본 dJinn 이 핀(0.2.0 + clearCache)과 락파일대로인지
 DJINN_CHECK_JS='
@@ -261,7 +261,7 @@ if [ -n "$SKILLS_OPT" ]; then
   IFS=',' read -r -a _sk <<<"$SKILLS_OPT"
   for t in "${_sk[@]}"; do
     found=0; for row in "${SKILL_TABLE[@]}"; do [ "${row%%|*}" = "$t" ] && found=1; done
-    [ "$found" -eq 1 ] || die 1 "알 수 없는 스킬: $t (doil-health, doil-portfolio, doytale)"
+    [ "$found" -eq 1 ] || die 1 "알 수 없는 스킬: $t (doil-health, doil-portfolio, doytale-studio)"
   done
 fi
 [ "${#SKILLS[@]}" -gt 0 ] || die 1 "대상 스킬이 없다"

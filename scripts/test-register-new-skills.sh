@@ -14,7 +14,7 @@ real_sum() { # 실제 환경에 이 스크립트의 흔적이 있는가(읽기 �
              # 파일 전체 해시 대신 "신규 스킬 항목·백업 파일·링크·데이터 홈·mcp-shared.json" 만 본다.
   { python3 - "$REAL_HOME" <<'PY'
 import glob, json, os, sys
-home = sys.argv[1]; names = {"doil-health", "doil-portfolio", "doytale"}; hit = []
+home = sys.argv[1]; names = {"doil-health", "doil-portfolio", "doytale-studio"}; hit = []
 for f in sorted(glob.glob(home + "/.claude*/.claude.json") + glob.glob(home + "/.claude.json")):
     try:
         m = json.load(open(f)).get("mcpServers") or {}
@@ -24,7 +24,7 @@ for f in sorted(glob.glob(home + "/.claude*/.claude.json") + glob.glob(home + "/
 print("registered:", hit)
 PY
     ls "$REAL_HOME"/.claude*/.claude.json.bak-regnewskills-* "$REAL_HOME"/.config/void-launcher/*.bak-regnewskills-* 2>/dev/null
-    for n in doil-health doil-portfolio doytale; do ls -d "$REAL_HOME"/.claude*/skills/"$n" 2>/dev/null; done
+    for n in doil-health doil-portfolio doytale-studio; do ls -d "$REAL_HOME"/.claude*/skills/"$n" 2>/dev/null; done
     sha256sum "$REAL_HOME/.config/void-launcher/mcp-shared.json" 2>/dev/null
     ls -ld "$REAL_HOME/.doil-health" 2>&1 | sed 's/[0-9:]\{5\}//'; } | sha256sum | cut -d' ' -f1
 }
@@ -115,7 +115,7 @@ JS
 mk_skill "$AGG/doil-health"    doil-health    DOILHEALTH_HOME    .doil-health    data/health.db    0 yes; gitinit "$AGG/doil-health";    gitcommit "$AGG/doil-health"
 mk_skill "$AGG/doil-portfolio" doil-portfolio DOILPORTFOLIO_HOME .doil-portfolio data/portfolio.db 1 yes; gitinit "$AGG/doil-portfolio"; gitcommit "$AGG/doil-portfolio"
 gitinit "$T/real/DOIL/doytale"
-mk_skill "$T/real/DOIL/doytale/skill" doytale DOYTALE_HOME .doytale drafts 0; gitcommit "$T/real/DOIL/doytale"
+mk_skill "$T/real/DOIL/doytale/skill" doytale-studio DOYTALE_HOME .doytale drafts 0; gitcommit "$T/real/DOIL/doytale"
 
 # 집계 repo: README + 사용자의 dirty doil-secretary 서브모듈 포인터(건드리면 안 됨)
 gitinit "$AGG"; echo "# skills" > "$AGG/README.md"
@@ -242,7 +242,7 @@ t_eq "HOME 불변(롤백 dry-run)" "$H0" "$(snap_home)"
 RNS --with-github
 t_eq "--with-github dry-run 종료 0" 0 "$RC"; t_has "b 단계 TODO(repo 생성)" "gh repo create D0iloppa/doil-health --private"
 t_has "c 단계 TODO(서브모듈, b 이후)" "submodule add -b main $T/remotes/D0iloppa/doil-health.git doil-health"
-t_nohas "doytale 는 GitHub 대상이 아니다" "gh repo create D0iloppa/doytale"
+t_nohas "doytale-studio 는 GitHub 대상이 아니다" "gh repo create D0iloppa/doytale-studio"
 t_eq "repo 불변(--with-github dry-run)" "$R0" "$(snap_repos)"
 t_eq "gh 는 읽기 호출만(create 0)" 0 "$(calls 'gh repo create')"
 
@@ -254,14 +254,14 @@ t_eq "install.sh 3회" 3 "$(calls '^install ')"
 t_false "install.sh 의 CLAUDE_CONFIG_DIR 은 실제 프로필이 아니라 임시 폴더" grep -E "^install .*cfg=$HOME" "$RNS_TEST_LOG"
 for P in .claude .claude-wellconn; do
   F="$HOME/$P/.claude.json"
-  for S in doil-health:skills/doil-health doil-portfolio:skills/doil-portfolio doytale:doytale/skill; do
+  for S in doil-health:skills/doil-health doil-portfolio:skills/doil-portfolio doytale-studio:doytale/skill; do
     n="${S%%:*}"; r="${S#*:}"
     t_eq "$P: $n 항목이 기존 형태와 같다" "{'type': 'stdio', 'command': 'node', 'args': ['$REG/$r/mcp-server/src/index.js'], 'env': {}}" "$(pj "$F" "d['mcpServers']['$n']")"
     t_eq "$P: $n 링크 → /DEVELOP 형태 경로" "$REG/$r" "$(readlink "$HOME/$P/skills/$n")"
   done
   t_eq "$P: 기존 서버·다른 키 보존" "$(python3 -c "
 import json;o=json.load(open('$T/orig/home/$P/.claude.json'));n=json.load(open('$F'))
-for k in ('doil-health','doil-portfolio','doytale'): n['mcpServers'].pop(k,None)
+for k in ('doil-health','doil-portfolio','doytale-studio'): n['mcpServers'].pop(k,None)
 print(o==n)")" "True"
   t_eq "$P: 백업 1개(파일당 1회)" 1 "$(ls "$HOME/$P"/.claude.json.bak-regnewskills-* 2>/dev/null | wc -l)"
   t_true "$P: 백업 = 원본" cmp "$T/orig/home/$P/.claude.json" "$(ls "$HOME/$P"/.claude.json.bak-regnewskills-* | head -n1)"
@@ -273,7 +273,7 @@ for P in .claude-anon .claude-doil-console; do
   t_eq "$P: 범위 밖 — 링크 없음" 1 "$(ls "$HOME/$P/skills" 2>/dev/null | wc -l)"
 done
 t_false ".claude-acctA(.claude.json 없음)에 링크 없음" test -e "$HOME/.claude-acctA/skills/doil-health"
-t_eq "mcp-shared.json: 3개 추가" "['colab-mcp', 'doil-health', 'doil-portfolio', 'doytale']" "$(pj "$SHARED" "list(d['mcpServers'])")"
+t_eq "mcp-shared.json: 3개 추가" "['colab-mcp', 'doil-health', 'doil-portfolio', 'doytale-studio']" "$(pj "$SHARED" "list(d['mcpServers'])")"
 t_eq "mcp-shared.json: _comment·_excludeProfiles 보존" "True" "$(python3 -c "
 import json;o=json.load(open('$T/orig/home/.config/void-launcher/mcp-shared.json'));n=json.load(open('$SHARED'))
 print(all(o[k]==n[k] for k in ('_comment','_excludeProfiles')) and o['mcpServers']['colab-mcp']==n['mcpServers']['colab-mcp'])")"
@@ -302,20 +302,20 @@ t_has "dry-run: 할 일 없음" "할 일 없음"
 echo "== T4 충돌 — 다른 내용·실제 폴더는 덮어쓰지 않는다"
 mkprofile .claude-conf '{"sun-sang":{"command":"node","args":["/x"]},"doil-health":{"type":"stdio","command":"node","args":["/elsewhere/index.js"],"env":{}}}'
 rm -f "$HOME/.claude-conf/skills/sun-sang"
-mkdir -p "$HOME/.claude-conf/skills/doil-portfolio/keep"; ln -s /elsewhere "$HOME/.claude-conf/skills/doytale"
+mkdir -p "$HOME/.claude-conf/skills/doil-portfolio/keep"; ln -s /elsewhere "$HOME/.claude-conf/skills/doytale-studio"
 cp "$HOME/.claude-conf/.claude.json" "$T/conf.before"
 RNS --apply --profiles .claude-conf --only claude,links,verify
 t_eq "충돌 → 종료 3(검증 불일치)" 3 "$RC"
 t_has "충돌 안내" "충돌"
 t_eq "다른 내용의 기존 항목 유지" "/elsewhere/index.js" "$(pj "$HOME/.claude-conf/.claude.json" "d['mcpServers']['doil-health']['args'][0]")"
 t_true "실제 폴더 보존" test -d "$HOME/.claude-conf/skills/doil-portfolio/keep"
-t_eq "다른 링크 유지" "/elsewhere" "$(readlink "$HOME/.claude-conf/skills/doytale")"
-t_eq "충돌 없는 항목(doil-portfolio, doytale)은 등록됨" "True True" "$(python3 -c "
-import json;m=json.load(open('$HOME/.claude-conf/.claude.json'))['mcpServers'];print('doil-portfolio' in m, 'doytale' in m)")"
+t_eq "다른 링크 유지" "/elsewhere" "$(readlink "$HOME/.claude-conf/skills/doytale-studio")"
+t_eq "충돌 없는 항목(doil-portfolio, doytale-studio)은 등록됨" "True True" "$(python3 -c "
+import json;m=json.load(open('$HOME/.claude-conf/.claude.json'))['mcpServers'];print('doil-portfolio' in m, 'doytale-studio' in m)")"
 RNS --apply --force --profiles .claude-conf --only claude,links,verify
 t_eq "--force 후에도 실제 폴더는 못 덮어써 종료 3" 3 "$RC"
 t_eq "--force: 다른 항목 교체" "$(entry skills/doil-health)" "$(pj "$HOME/.claude-conf/.claude.json" "d['mcpServers']['doil-health']['args'][0]")"
-t_eq "--force: 다른 링크 교체" "$REG/doytale/skill" "$(readlink "$HOME/.claude-conf/skills/doytale")"
+t_eq "--force: 다른 링크 교체" "$REG/doytale/skill" "$(readlink "$HOME/.claude-conf/skills/doytale-studio")"
 t_true "--force 에도 실제 폴더 보존" test -d "$HOME/.claude-conf/skills/doil-portfolio/keep"
 t_eq "--force: 다른 키 보존" "7" "$(pj "$HOME/.claude-conf/.claude.json" "d['numStartups']")"
 rm -rf "$HOME/.claude-conf"
@@ -361,7 +361,7 @@ for n in doil-health doil-portfolio; do
   t_eq "$n: 서브모듈 gitlink(160000)" 160000 "$(git -C "$AGG" ls-files -s "$n" | awk '{print $1}')"
 done
 t_eq "repo create 는 repo 당 1회(재시도 포함 총 2회)" 2 "$(calls 'gh repo create')"
-t_false "doytale 는 repo 를 만들지 않는다" test -d "$T/remotes/D0iloppa/doytale.git"
+t_false "doytale-studio 는 repo 를 만들지 않는다" test -d "$T/remotes/D0iloppa/doytale-studio.git"
 t_eq ".gitmodules 항목 2개" "doil-health doil-portfolio" "$(git -C "$AGG" config -f .gitmodules --get-regexp '^submodule\..*\.path$' | awk '{print $2}' | tr '\n' ' ' | sed 's/ $//')"
 t_eq "서브모듈 커밋 2개" "2" "$(git -C "$AGG" log --format=%s | grep -c '^add doil-.* submodule$')"
 for n in doil-health doil-portfolio; do
