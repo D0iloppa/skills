@@ -190,6 +190,98 @@ class T(unittest.TestCase):
         finally:
             p.kill(); p.wait()
 
+    # ---- drops 루트 심링크(DAS로 옮긴 경우) ----
+    def link_drops(self, target):
+        d = self.home / ".orca/drops"
+        d.rmdir()
+        d.symlink_to(target)
+        return d
+
+    def das_setup(self):
+        """b/das/drops-home(허용된 실제 폴더) 와, 그것을 다른 이름으로 보이게 하는 b/devlink -> das."""
+        real = self.b / "das/drops-home"; real.mkdir(parents=True)
+        (self.b / "devlink").symlink_to(self.b / "das")
+        return real, self.link_drops(self.b / "devlink/drops-home")
+
+    def test_drops_symlink_allowed_scan_delete_three_names(self):
+        real, root = self.das_setup()
+        x, y, z = (touch(real / n, data="same" * 30) for n in ("x.bin", "y.bin", "z.bin"))
+        keepme = touch(real / "keep.bin", data="k")
+        it = self.scan()
+        for n in ("x.bin", "y.bin", "z.bin", "keep.bin"):
+            self.assertEqual(it[str(root / n)]["verdict"], "ask")
+        self.assertIn("내용이 같은 파일", it[str(root / "x.bin")]["reason"])
+        cats = {c["id"]: c for c in self.run_cli("scan")["categories"]}
+        self.assertEqual(cats["drops"]["count"], 4); self.assertNotIn("unavailable", cats["drops"])
+        self.assertEqual(self.run_cli("clean")["deleted"], [])  # drops 는 safe 가 아니다
+        r = self.run_cli("delete", str(root / "x.bin"), str(self.b / "devlink/drops-home/y.bin"), str(real / "z.bin"))
+        self.assertEqual(len(r["deleted"]), 3, r)
+        for f in (x, y, z):
+            self.assertFalse(f.exists())
+        self.assertTrue(keepme.exists() and root.is_symlink() and real.is_dir())
+        # 루트 자체·루트 밖으로 새는 경로는 거부
+        r = self.run_cli("delete", str(root), str(root / "../../outside"), str(real))
+        self.assertEqual(len(r["deleted"]), 0); self.assertTrue(keepme.exists() and real.is_dir())
+
+    def test_drops_symlink_elsewhere_unavailable(self):
+        other = self.b / "elsewhere"; other.mkdir(); f = touch(other / "f.bin")
+        root = self.link_drops(other)
+        touch(self.tmp / "orca-paste-1.png")
+        out = subprocess.run([sys.executable, CLI, "scan"], env=self.env, capture_output=True, text=True).stdout
+        self.assertIn("확인 불가", out)
+        cats = {c["id"]: c for c in self.run_cli("scan")["categories"]}
+        self.assertIn("허용된 위치가 아닌", cats["drops"]["unavailable"])
+        self.assertEqual(cats["drops"]["count"], 0)
+        self.assertEqual(cats["paste"]["count"], 1)  # 다른 분류는 정상
+        r = self.run_cli("delete", str(root / "f.bin"), str(f))
+        self.assertEqual(r["deleted"], []); self.assertTrue(f.exists())
+        self.assertIn("확인 불가", r["refused"][0]["reason"])
+
+    def test_drops_symlink_dangling_unavailable(self):
+        self.link_drops(self.b / "das/drops-home")  # 허용 경로지만 대상이 없다(DAS 미연결)
+        touch(self.tmp / "orca-paste-1.png")
+        cats = {c["id"]: c for c in self.run_cli("scan")["categories"]}
+        self.assertIn("DAS", cats["drops"]["unavailable"])
+        self.assertEqual((cats["drops"]["count"], cats["paste"]["count"]), (0, 1))
+        top = subprocess.run([sys.executable, CLI, "scan", "--json", "--top", "5", "--category", "drops"], env=self.env, capture_output=True, text=True).stdout
+        self.assertIn("unavailable", top.splitlines()[0])
+
+    def test_drops_open_by_any_name_is_keep(self):
+        real, root = self.das_setup()
+        a, b, c = (touch(real / n) for n in ("a.bin", "b.bin", "c.bin"))
+        fa = open(real / "a.bin")
+        procs = [
+            subprocess.Popen(["sleep", "30"], stdin=fa),                      # fd: 실제 경로
+            subprocess.Popen(["sh", "-c", "sleep 30", "x", str(self.b / "devlink/drops-home/b.bin")]),        # 명령줄: 링크 대상 표기
+            subprocess.Popen(["sh", "-c", "sleep 30", "x", str(root / "c.bin")]),                             # 명령줄: ~/.orca/drops 표기
+        ]
+        try:
+            time.sleep(0.3)
+            it = self.scan()
+            for n in ("a.bin", "b.bin", "c.bin"):
+                self.assertEqual(it[str(root / n)]["verdict"], "keep", n)
+            r = self.run_cli("delete", str(real / "a.bin"), str(root / "b.bin"))
+            self.assertEqual(r["deleted"], []); self.assertTrue(a.exists() and b.exists())
+        finally:
+            for p in procs:
+                p.kill(); p.wait()
+            fa.close()
+
+    def test_drops_inner_symlink_target_preserved(self):
+        real, root = self.das_setup()
+        outside = touch(self.b / "outside.bin", data="precious")
+        os.symlink(outside, real / "lnk"); os.utime(real / "lnk", (OLD, OLD), follow_symlinks=False)
+        sub = real / "dir"; sub.mkdir(); os.symlink(outside, sub / "inner"); age_tree(sub)
+        r = self.run_cli("delete", str(root / "lnk"), str(root / "dir"))
+        self.assertEqual(len(r["deleted"]), 2, r)
+        self.assertEqual(outside.read_text(), "precious")
+
+    def test_keep_attach_has_names(self):
+        att = self.home / ".orca/agent-session-attachments/fresh1"
+        touch(att / "방금.png", age=time.time())
+        a = self.scan()[str(att)]
+        self.assertEqual(a["verdict"], "keep"); self.assertEqual(a["names"], ["방금.png"])
+
     def test_brief_report(self):
         dr = self.home / ".orca/drops"
         f = touch(dr / "a.bin", data="x" * 10)

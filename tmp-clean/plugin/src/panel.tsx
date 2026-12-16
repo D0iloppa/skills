@@ -94,7 +94,7 @@ function Summary({ d }: { d: ScanData }) {
       ]}
       rows={d.categories.map((c) => ({
         key: c.id,
-        cells: { label: c.label, total: `${c.count}개 · ${human(c.bytes)}`, safe: v(c, 'safe'), ask: v(c, 'ask'), keep: v(c, 'keep') }
+        cells: { label: c.label, total: c.unavailable ? '확인 불가' : `${c.count}개 · ${human(c.bytes)}`, safe: v(c, 'safe'), ask: v(c, 'ask'), keep: v(c, 'keep') }
       }))}
     />
   )
@@ -184,6 +184,11 @@ export default function Panel() {
       {err && <Callout tone="danger" title="실패" icon="error"><Text>{err}</Text></Callout>}
       {d && (
         <Stack gap="md">
+          {d.categories.filter((c) => c.unavailable).map((c) => (
+            <Callout key={c.id} tone="warning" title={`${c.label}: 확인 불가`} icon="warning">
+              <Text>{c.unavailable ?? ''}</Text>
+            </Callout>
+          ))}
           <Summary d={d} />
           <Row gap="sm" align="center" wrap>
             <Button

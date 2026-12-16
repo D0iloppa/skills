@@ -80,3 +80,14 @@ test('분류를 고르면 그 분류만 다시 조회하고, keep 은 고를 수
   assert.deepEqual(inputs[2], { category: 'paste', offset: 100 })
   assert.deepEqual(panel.errors, [])
 })
+
+test('조회할 수 없는 분류는 0개가 아니라 확인 불가와 이유를 보인다', async () => {
+  const bad = { ...SCAN, categories: SCAN.categories.map((c) => (c.id === 'drops' ? { ...c, count: 0, bytes: 0, unavailable: 'drops 링크 대상이 없음 — DAS 연결을 확인하세요' } : c)) }
+  const host = mockHost({ requests: { 'tmp.scan': () => bad } })
+  panel = await mount(panelModule, { host })
+  const tree = JSON.stringify(panel.tree())
+  assert.ok(tree.includes('Orca drops(끌어놓기): 확인 불가'), '경고 제목')
+  assert.ok(tree.includes('DAS 연결을 확인하세요'), '이유')
+  assert.ok(tree.includes('"total":"확인 불가"'), '요약 표 칸')
+  assert.deepEqual(panel.errors, [])
+})
