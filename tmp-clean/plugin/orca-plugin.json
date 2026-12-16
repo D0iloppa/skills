@@ -1,0 +1,48 @@
+{
+  "manifestVersion": 2,
+  "id": "tmp-clean",
+  "name": "임시공간 정리",
+  "version": "0.1.0",
+  "description": "에이전트 임시공간(Orca 첨부·drops·scratchpad 등)을 서버의 tmp-clean CLI로 조회하고 지운다.",
+  "engines": { "orca": ">=1.4.276" },
+  "execution": "trusted-worker",
+  "pluginApi": 1,
+  "main": "src/worker.ts",
+  "contributes": {
+    "panels": [
+      { "id": "tmp-clean", "title": "임시공간", "icon": "database", "entry": "src/panel.tsx", "ui": "components" }
+    ],
+    "settings": [
+      {
+        "key": "cliPath",
+        "title": "tmp_clean.py 경로",
+        "description": "CLI가 있는 서버 쪽 경로. ~/ 로 시작할 수 있다.",
+        "type": "string",
+        "default": "~/.claude/skills/tmp-clean/scripts/tmp_clean.py",
+        "maxLength": 400
+      },
+      {
+        "key": "workspacePath",
+        "title": "실행할 워크스페이스 경로",
+        "description": "CLI를 실행할 서버(doil-wsl)의 워크스페이스 경로. Orca에 열려 있는 것이어야 한다.",
+        "type": "string",
+        "default": "/DEVELOP",
+        "maxLength": 400
+      },
+      {
+        "key": "fakeRoot",
+        "title": "시험용 가짜 루트 (비워 두면 실제 임시공간)",
+        "description": "채우면 TMP_CLEAN_BASE로 넘긴다. 삭제 시험용.",
+        "type": "string",
+        "default": "",
+        "maxLength": 400
+      }
+    ]
+  },
+  "capabilities": [
+    { "kind": "workspace:read" },
+    { "kind": "terminal:send" },
+    { "kind": "terminal:read" },
+    { "kind": "settings:own" }
+  ]
+}
