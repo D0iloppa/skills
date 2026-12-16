@@ -190,6 +190,24 @@ class T(unittest.TestCase):
         self.assertEqual(lines[0]["omitted"]["count"], 1)
         self.assertEqual([os.path.basename(i["path"]) for i in lines[1:]], ["big", "mid"])
 
+    def test_scan_category_offset_includes_keep(self):
+        for n in range(3):
+            touch(self.tmp / f"orca-paste-{n}.png", data="x" * (100 * (n + 1)))
+        touch(self.tmp / "orca-paste-new.png", age=time.time(), data="x" * 50)  # 24시간 내 → keep
+        touch(self.home / ".orca/drops/d", data="z")
+
+        def go(*a):
+            r = subprocess.run([sys.executable, CLI, "scan", "--json", "--top", "2", *a], env=self.env, capture_output=True, text=True)
+            return [json.loads(l) for l in r.stdout.splitlines()]
+        p1 = go("--category", "paste")
+        self.assertEqual((p1[0]["total"], p1[0]["offset"], p1[0]["omitted"]["count"]), (4, 0, 2))
+        self.assertTrue(all(i["category"] == "paste" for i in p1[1:]))
+        p2 = go("--category", "paste", "--offset", "2")
+        self.assertEqual(p2[0]["omitted"]["count"], 0)
+        self.assertEqual(sorted(i["verdict"] for i in p2[1:]), ["keep", "safe"])  # keep 이 이유와 함께 나온다
+        self.assertTrue(all(i["reason"] for i in p2[1:]))
+        self.assertEqual(go()[0]["total"], 4)  # 전체 보기: keep 제외(paste 3 + drops 1)
+
 
 if __name__ == "__main__":
     unittest.main()

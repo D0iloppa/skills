@@ -18,7 +18,7 @@ drops에서 내용이 같은 파일은 이유와 `duplicates`에 표시된다(�
 5. 한국어로 짧게 보고: 확보한 용량, 지운 건수, 남은 ask 합계.
 
 ## Orca 패널 (plugin/)
-`plugin/` 은 메인 PC Orca의 오른쪽 패널 플러그인이다. worker가 host API(`terminal.create`/`terminal.read`)로 이 서버 워크스페이스에 터미널을 열어 CLI를 돌린다. 패널용 옵션: `scan --json --top N`(요약 1줄 + 상위 N개 항목을 줄당 1개로, keep 제외), `clean|delete --json --brief`(건수·용량만).
+`plugin/` 은 메인 PC Orca의 오른쪽 패널 플러그인이다. worker가 host API(`terminal.create`/`terminal.read`)로 이 서버 워크스페이스에 터미널을 열어 CLI를 돌린다. 패널용 옵션: `scan --json --top N [--category paste|attach|drops|scratch|testres] [--offset K]`(요약 1줄 + 크기순 N개를 줄당 1개로. 분류를 고르면 keep 도 포함, 아니면 keep 제외. 요약에 total·offset·omitted), `clean|delete --json --brief`(건수·용량만).
 설정 3개: `cliPath`(기본 `~/.claude/skills/tmp-clean/scripts/tmp_clean.py`), `workspacePath`(기본 `/DEVELOP`), `fakeRoot`(시험용 `TMP_CLEAN_BASE`, 평소엔 비움). 설치는 도일이 Orca에서 승인한다(`orca plugin dev load <plugin 폴더>`).
 
 ## 주의

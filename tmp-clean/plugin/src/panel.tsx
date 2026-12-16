@@ -1,9 +1,12 @@
 // 에이전트 임시공간 패널. 열 때와 새로고침 때만 조회한다(폴링 없음).
 import {
-  atom, Button, Callout, Heading, IconButton, ListItem, List, Row, Spinner, Stack, Table, Text,
+  atom, Button, Callout, Heading, IconButton, ListItem, List, Row, Select, Spinner, Stack, Table, Text,
   plugin, read, set, type PanelContext
 } from 'orca'
 import type { DeleteData, ScanData } from './protocol'
+
+const PAGE = 100
+const CATS: [string, string][] = [['all', '전체(크기순)'], ['paste', '터미널 붙여넣기 이미지'], ['attach', 'Orca 채팅 첨부'], ['drops', 'Orca drops(끌어놓기)'], ['scratch', 'Claude 세션 scratchpad'], ['testres', '테스트 잔여물']]
 
 type Confirm = { kind: 'clean'; count: number; bytes: number } | { kind: 'delete'; paths: string[]; bytes: number }
 
@@ -11,6 +14,8 @@ const scanData = atom<ScanData | null>(null)
 const busy = atom<string | null>(null) // 하는 중인 일의 이름. 하나만 돈다.
 const error = atom<string | null>(null)
 const selected = atom<string[]>([])
+const category = atom('all')
+const offset = atom(0)
 const confirm = atom<Confirm | null>(null)
 const outcome = atom<{ what: string; r: DeleteData } | null>(null)
 
@@ -30,7 +35,7 @@ async function refresh(): Promise<void> {
   set(busy, '조회 중')
   set(error, null)
   try {
-    const d = await plugin.request('tmp.scan', undefined, { timeoutMs: 100_000 })
+    const d = await plugin.request('tmp.scan', { ...(read(category) === 'all' ? {} : { category: read(category) }), offset: read(offset) }, { timeoutMs: 100_000 })
     set(scanData, d)
     set(selected, [])
   } catch (e) {
@@ -54,6 +59,11 @@ async function act(what: string, call: () => Promise<DeleteData>): Promise<void>
 }
 
 export function setup(_ctx: PanelContext): void {
+  void refresh()
+}
+
+function page(by: number) {
+  set(offset, Math.max(0, read(offset) + by))
   void refresh()
 }
 
@@ -173,7 +183,7 @@ export default function Panel() {
           <Confirmation />
           <Outcome />
           <Row justify="between" align="center" wrap>
-            <Text weight="semibold">정리 후보 (safe · ask, 크기순)</Text>
+            <Text weight="semibold">{read(category) === 'all' ? '정리 후보 (safe · ask, 크기순)' : '분류 전체 (keep은 선택 불가)'}</Text>
             <Button
               tone="danger"
               variant="outline"
@@ -183,6 +193,25 @@ export default function Panel() {
             >
               {`고른 항목 삭제 (${sel.length}개${sel.length ? ` · ${human(selBytes)}` : ''})`}
             </Button>
+          </Row>
+          <Row gap="sm" align="end" wrap>
+            <Select
+              label="분류"
+              value={read(category)}
+              options={CATS.map(([value, label]) => ({ value, label }))}
+              onChange={(v) => {
+                set(category, v)
+                set(offset, 0)
+                void refresh()
+              }}
+            />
+            {d.total > PAGE && (
+              <Row gap="xs" align="center">
+                <Button size="sm" variant="outline" disabled={!!b || d.offset === 0} onPress={() => page(-PAGE)}>이전</Button>
+                <Text size="xs" muted>{`${d.offset + 1}–${d.offset + items.length} / ${d.total}`}</Text>
+                <Button size="sm" variant="outline" disabled={!!b || d.omitted.count === 0} onPress={() => page(PAGE)}>다음</Button>
+              </Row>
+            )}
           </Row>
           <Table
             label="정리 후보"
@@ -200,11 +229,12 @@ export default function Panel() {
             ]}
             rows={items.map((i) => ({
               key: i.path,
+              disabled: i.verdict === 'keep', // 고를 수 없다(CLI도 거부한다)
               cells: { size: human(i.bytes), last: i.last_used.slice(0, 10), verdict: i.verdict, path: i.path, reason: i.reason }
             }))}
           />
           {d.omitted.count > 0 && (
-            <Text muted size="xs">{`크기 상위 ${items.length}개만 표시합니다. 나머지 ${d.omitted.count}개(${human(d.omitted.bytes)})는 작은 항목입니다.`}</Text>
+            <Text muted size="xs">{`${d.offset + items.length}번째까지 표시했습니다. 나머지 ${d.omitted.count}개(${human(d.omitted.bytes)})는 더 작은 항목입니다.`}</Text>
           )}
         </Stack>
       )}

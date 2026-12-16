@@ -71,3 +71,15 @@ test('워크스페이스가 없으면 안내한다', async () => {
   await assert.rejects(() => worker.request('tmp.scan'), /\/nope/)
   await worker.deactivate()
 })
+
+test('scan: 분류·오프셋은 허용된 값만 명령에 들어간다', async () => {
+  assert.deepEqual(main.scanArgs('paste', 100), ['scan', '--json', '--top', '100', '--category', 'paste', '--offset', '100'])
+  assert.throws(() => main.scanArgs("paste; rm -rf ~"), /분류/)
+  assert.throws(() => main.scanArgs('paste', -1), /오프셋/)
+  assert.throws(() => main.scanArgs('paste', 1.5), /오프셋/)
+  const { host, cmds } = fakeTerminal(() => scanLines)
+  const worker = await mountWorker(main, { host })
+  await worker.request('tmp.scan', { category: 'attach', offset: 100 })
+  assert.match(cmds[0], /scan --json --top 100 --category attach --offset 100/)
+  await worker.deactivate()
+})

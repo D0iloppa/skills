@@ -14,6 +14,8 @@ export const SCAN: ScanData = {
   safe_bytes: 3_000_000,
   categories: [cat('drops', 'Orca drops(끌어놓기)', 0, 2, 0), cat('scratch', 'Claude 세션 scratchpad', 2, 1, 1), cat('testres', '테스트 잔여물', 0, 0, 40)],
   omitted: { count: 7, bytes: 12_345 },
+  total: 10,
+  offset: 0,
   items: [
     { path: '/fake/home/.orca/drops/a.tar.gz', category: 'drops', bytes: 90_000_000, last_used: '2026-11-01T10:00:00', verdict: 'ask', reason: '원본이 여기뿐일 수 있음(항상 사람이 결정) · 내용이 같은 파일: a copy.tar.gz' },
     { path: '/fake/tmp/claude-1000/p/live/scratchpad/big.bin', category: 'scratch', bytes: 20_000_000, last_used: '2026-12-01T10:00:00', verdict: 'ask', reason: '사용 중인 세션의 오래된 파일(14일 안 바뀜)' },

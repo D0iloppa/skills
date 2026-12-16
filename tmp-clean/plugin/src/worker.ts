@@ -1,7 +1,7 @@
 // 서버의 tmp_clean.py 를 Orca가 이미 맺은 연결(host API terminal.create/read)로 실행한다.
 // 새 포트·키·웹서버 없음. 출력은 마커 사이의 줄만 읽는다.
 import type { OrcaWorkerApi } from 'orca/worker'
-import type { DeleteData, ScanData } from './protocol'
+import { CATEGORIES, type DeleteData, type ScanData } from './protocol'
 
 const TOP = 100 // 터미널 읽기 한도(약 40KB)에 맞춘 표시 개수
 const BATCH_CHARS = 3000 // 한 번에 타이핑할 명령 길이 상한
@@ -70,6 +70,20 @@ function json<T>(text: string): T {
   }
 }
 
+/** 분류는 허용 목록으로, 오프셋은 정수로만 받아 셸에 넣는다. */
+export function scanArgs(category?: string, offset?: number): string[] {
+  const a = ['scan', '--json', '--top', String(TOP)]
+  if (category) {
+    if (!(CATEGORIES as readonly string[]).includes(category)) throw fail('알 수 없는 분류입니다.')
+    a.push('--category', category)
+  }
+  if (offset) {
+    if (!Number.isInteger(offset) || offset < 0) throw fail('오프셋이 올바르지 않습니다.')
+    a.push('--offset', String(offset))
+  }
+  return a
+}
+
 export function parseScan(lines: string[]): ScanData {
   const rows = lines.map((l) => l.trim()).filter((l) => l.startsWith('{'))
   if (!rows.length) throw fail(`CLI 출력이 비었습니다: ${lines.join(' ').slice(0, 300)}`)
@@ -114,10 +128,10 @@ export default function activate(orca: OrcaWorkerApi): void {
     }
   }
 
-  orca.panels.handle('tmp.scan', () =>
+  orca.panels.handle('tmp.scan', (input) =>
     exclusive(async () => {
       const cfg = await config(orca)
-      return parseScan(await run(orca, cfg, ['scan', '--json', '--top', String(TOP)]))
+      return parseScan(await run(orca, cfg, scanArgs(input?.category, input?.offset)))
     })
   )
 

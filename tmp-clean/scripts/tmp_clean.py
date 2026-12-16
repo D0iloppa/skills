@@ -222,12 +222,15 @@ def cmd_scan(a):
                      "ask_children": {"count": len(kids), "bytes": sum(i["bytes"] for i in kids)}})
     safe = sum(i["bytes"] for i in items if i["verdict"] == "safe")
     if a.json and a.top:  # 패널용 축소 출력: 요약 1줄 + 크기순 상위 N개(keep 제외)를 항목당 1줄로
-        pool = sorted((i for i in items if i["verdict"] != "keep"), key=lambda i: -i["bytes"])
-        rest = pool[a.top:]
+        # 분류를 고르면 keep 도 포함(이유와 함께). 전체 보기는 keep 제외.
+        pool = sorted((i for i in items if (i["category"] == a.category if a.category else i["verdict"] != "keep")), key=lambda i: -i["bytes"])
+        page = pool[a.offset:a.offset + a.top]
+        rest = pool[a.offset + a.top:]
         dump = lambda o: json.dumps(o, ensure_ascii=False, separators=(",", ":"))
         print(dump({"scanned_at": time.strftime("%Y-%m-%dT%H:%M:%S"), "safe_bytes": safe, "categories": cats,
-                    "omitted": {"count": len(rest), "bytes": sum(i["bytes"] for i in rest)}, "items": len(pool) - len(rest)}))
-        for i in pool[:a.top]:
+                    "omitted": {"count": len(rest), "bytes": sum(i["bytes"] for i in rest)}, "items": len(page),
+                    "total": len(pool), "offset": a.offset}))
+        for i in page:
             print(dump({k: i[k] for k in ("path", "category", "bytes", "last_used", "verdict", "reason") if k in i}))
         return 0
     if a.json:
@@ -298,6 +301,8 @@ def main(argv=None):
         s = sub.add_parser(n)
         s.add_argument("--json", action="store_true")
         if n == "scan":
+            s.add_argument("--category", choices=list(CATS), help="--top 과 함께: 이 분류만(keep 포함)")
+            s.add_argument("--offset", type=int, default=0, help="--top 과 함께: 크기순으로 앞의 N개를 건너뜀")
             s.add_argument("--top", type=int, metavar="N", help="--json 과 함께: 요약 1줄 + 상위 N개 항목을 줄당 1개로(keep 제외)")
         if n != "scan":
             s.add_argument("--dry-run", action="store_true")

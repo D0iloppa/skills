@@ -53,3 +53,29 @@ test('조회 실패를 보여 준다', async () => {
   panel = await mount(panelModule, { host })
   assert.ok(panel.find({ text: /\/DEVELOP 를 찾지 못했습니다/ }))
 })
+
+const PASTE = {
+  ...SCAN,
+  total: 250,
+  omitted: { count: 150, bytes: 1 },
+  items: [
+    { ...SCAN.items[0], path: '/fake/tmp/orca-paste-new.png', category: 'paste', verdict: 'keep' as const, reason: '최근 24시간 안에 바뀜' },
+    { ...SCAN.items[2], path: '/fake/tmp/orca-paste-old.png', category: 'paste' }
+  ]
+}
+
+test('분류를 고르면 그 분류만 다시 조회하고, keep 은 고를 수 없으며, 다음 쪽을 본다', async () => {
+  const inputs: unknown[] = []
+  const host = mockHost({ requests: { 'tmp.scan': (i: unknown) => (inputs.push(i), i && (i as { category?: string }).category ? PASTE : SCAN) } })
+  panel = await mount(panelModule, { host })
+  await panel.select({ label: '분류' }, 'paste')
+  assert.deepEqual(inputs[0], { offset: 0 })
+  assert.deepEqual(inputs[1], { category: 'paste', offset: 0 })
+  assert.ok(panel.find({ text: /최근 24시간 안에 바뀜/ }))
+  await assert.rejects(async () => panel!.selectRows({ label: '정리 후보' }, ['/fake/tmp/orca-paste-new.png']), /no enabled row/)
+  await panel.selectRows({ label: '정리 후보' }, ['/fake/tmp/orca-paste-old.png'])
+  assert.ok(panel.find({ text: /고른 항목 삭제 \(1개/ }))
+  await panel.press({ text: '다음' })
+  assert.deepEqual(inputs[2], { category: 'paste', offset: 100 })
+  assert.deepEqual(panel.errors, [])
+})

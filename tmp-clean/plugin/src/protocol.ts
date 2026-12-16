@@ -1,6 +1,7 @@
 // 패널 <-> worker 계약. 두 쪽이 모두 읽는다.
 export {}
 
+export const CATEGORIES = ['paste', 'attach', 'drops', 'scratch', 'testres'] as const
 export type Verdict = 'safe' | 'ask' | 'keep'
 export type Cat = {
   id: string
@@ -22,6 +23,9 @@ export type ScanData = {
   safe_bytes: number
   categories: Cat[]
   omitted: { count: number; bytes: number }
+  /** 고른 분류(또는 전체) 안의 항목 수와, 이 쪽이 시작하는 위치 */
+  total: number
+  offset: number
   items: Item[]
 }
 export type DeleteData = {
@@ -33,7 +37,7 @@ export type DeleteData = {
 
 declare module 'orca' {
   interface PluginRequests {
-    'tmp.scan': { output: ScanData }
+    'tmp.scan': { input?: { category?: string; offset?: number }; output: ScanData }
     'tmp.clean': { output: DeleteData }
     'tmp.delete': { input: { paths: string[] }; output: DeleteData }
   }
