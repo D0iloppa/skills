@@ -10,6 +10,8 @@ export type Cat = {
   bytes: number
   verdicts: Record<Verdict, { count: number; bytes: number }>
   ask_children: { count: number; bytes: number }
+  /** 조회할 수 없을 때의 이유(예: DAS 링크 끊김). 0개와 다르다. */
+  unavailable?: string
 }
 export type Item = {
   path: string

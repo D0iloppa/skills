@@ -21,6 +21,9 @@ drops에서 내용이 같은 파일은 이유와 `duplicates`에 표시된다(�
 `plugin/` 은 메인 PC Orca의 오른쪽 패널 플러그인이다. worker가 host API(`terminal.create`/`terminal.read`)로 이 서버 워크스페이스에 터미널을 열어 CLI를 돌린다. 패널용 옵션: `scan --json --top N [--category paste|attach|drops|scratch|testres] [--offset K]`(요약 1줄 + 크기순 N개를 줄당 1개로. 분류를 고르면 keep 도 포함, 아니면 keep 제외. 요약에 total·offset·omitted), `clean|delete --json --brief`(건수·용량만).
 설정 3개: `cliPath`(기본 `~/.claude/skills/tmp-clean/scripts/tmp_clean.py`), `workspacePath`(기본 `/DEVELOP`), `fakeRoot`(시험용 `TMP_CLEAN_BASE`, 평소엔 비움). 설치는 도일이 Orca에서 승인한다(`orca plugin dev load <plugin 폴더>`).
 
+## drops 루트가 심링크일 때
+`~/.orca/drops` 가 심링크면 실제 경로가 `/mnt/wsl/das/dev/.orca/drops-home` 과 정확히 같을 때만 따라간다(다른 곳이거나 DAS가 끊겨 대상이 없으면 0개가 아니라 `확인 불가`+이유, JSON 분류의 `unavailable`). 사용 중 판정과 `delete` 는 `~/.orca/drops/…`·링크 대상 표기·실제 경로를 모두 같은 항목으로 본다. 다른 분류의 루트와 폴더 안의 심링크는 따라가지 않는다.
+
 ## 주의
 - 삭제는 되돌릴 수 없다. 의심스러우면 `--dry-run`으로 먼저 보여준다.
 - 이 스킬은 CLI가 열거하는 항목만 지운다. 임의 경로를 `rm`으로 지우지 않는다.

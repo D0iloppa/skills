@@ -11,6 +11,9 @@ BASE = os.environ.get("TMP_CLEAN_BASE")
 HOME = Path(BASE, "home") if BASE else Path.home()
 TMP = Path(BASE, "tmp") if BASE else Path("/tmp")
 UID = os.getuid()
+# ~/.orca/drops 가 심링크일 때 따라가도 되는 실제 경로(정확히 한 곳). 그 밖은 "확인 불가".
+DROPS_ROOT = HOME / ".orca/drops"
+DROPS_ALLOWED = Path(BASE, "das/drops-home") if BASE else Path("/mnt/wsl/das/dev/.orca/drops-home")
 LOG = HOME / ".local/state/tmp-clean.log"
 DOC_EXT = {".hwp", ".hwpx", ".doc", ".docx", ".xls", ".xlsx", ".ppt", ".pptx", ".pdf", ".odt", ".ods", ".odp"}
 CHILD_MIN = 10 << 20  # 사용 중인 세션 안쪽 항목: 이 이상, 3일 넘게 안 바뀐 것만 ask로 낸다
@@ -94,11 +97,47 @@ def transcript_mtime(sid):
     return best
 
 
+def drops_state():
+    """(상태, 이유, 같은 폴더를 가리키는 표기들). 상태: ok / missing / unavailable.
+    루트가 실제 폴더면 ok. 심링크면 realpath 가 허용 경로와 정확히 같고 그곳이 폴더일 때만 ok."""
+    root = str(DROPS_ROOT)
+    if not os.path.lexists(root):
+        return "missing", None, [root]
+    if not os.path.islink(root):
+        return ("ok" if os.path.isdir(root) else "missing"), None, [root]
+    link = os.readlink(root)
+    link = link if os.path.isabs(link) else os.path.join(os.path.dirname(root), link)
+    real = os.path.realpath(root)
+    prefixes = list(dict.fromkeys([root, link.rstrip("/"), real]))
+    if real != os.path.realpath(DROPS_ALLOWED):
+        return "unavailable", f"drops 링크가 허용된 위치가 아닌 곳을 가리킴({link})", prefixes
+    if not os.path.isdir(real):
+        return "unavailable", f"drops 링크 대상이 없음({link}) — DAS 연결을 확인하세요", prefixes
+    return "ok", None, prefixes
+
+
+def aliases(p):
+    """p 와 같은 파일을 가리키는 모든 표기(~/.orca/drops/…, 링크 대상, 실제 경로)."""
+    root = str(DROPS_ROOT)
+    if p == root or p.startswith(root + os.sep):
+        return [pre + p[len(root):] for pre in drops_state()[2]]
+    return [p]
+
+
+def canonical(p):
+    """다른 표기로 들어온 drops 경로를 ~/.orca/drops/… 로 되돌린다."""
+    root = str(DROPS_ROOT)
+    for pre in drops_state()[2][1:]:
+        if p == pre or p.startswith(pre + os.sep):
+            return root + p[len(pre):]
+    return p
+
+
 def candidates():
     """(category, path) — 정해진 루트의 직계 항목만. 소켓·락·모르는 접두사는 제외."""
-    def kids(root, cat, ok=lambda n: True):
+    def kids(root, cat, ok=lambda n: True, follow_root=False):
         # /tmp 는 root 소유 sticky 디렉터리라 루트 소유자 검사 대상이 아니다(항목 소유자만 본다)
-        if os.path.islink(root) or not os.path.isdir(root) or (root != TMP and os.stat(root).st_uid != UID):
+        if (os.path.islink(root) and not follow_root) or not os.path.isdir(root) or (root != TMP and os.stat(root).st_uid != UID):
             return
         for n in sorted(os.listdir(root)):
             p = os.path.join(root, n)
@@ -109,7 +148,8 @@ def candidates():
     yield from kids(TMP, "paste", lambda n: n.startswith("orca-paste-"))
     yield from kids(TMP, "testres", lambda n: TEST_RE.match(n) and os.path.isdir(os.path.join(TMP, n)) and not os.path.islink(os.path.join(TMP, n)))
     yield from kids(HOME / ".orca/agent-session-attachments", "attach")
-    yield from kids(HOME / ".orca/drops", "drops")
+    if drops_state()[0] == "ok":  # 심링크 루트는 허용된 한 곳일 때만(kids 의 심링크 검사를 이 루트에만 푼다)
+        yield from kids(DROPS_ROOT, "drops", follow_root=True)
     cl = TMP / f"claude-{UID}"
     for proj in [p for _, p in kids(cl, "x") if os.path.isdir(p) and not os.path.islink(p)]:
         yield from kids(proj, "scratch")
@@ -122,16 +162,16 @@ def judge(cat, p, hay, cl, now):
     if cat == "scratch":
         mt = max(mt, transcript_mtime(name))
     age = (now - mt) / DAY
-    if p in hay or (cat == "scratch" and name in hay):
+    if cat == "attach" and os.path.isdir(p) and not os.path.islink(p):  # 경로가 업로드 ID 폴더라 안의 파일 이름을 보여 준다(판정과 무관)
+        fs = sorted(os.listdir(p))
+        meta["names"] = fs[:5] + ([f"…외 {len(fs) - 5}개"] if len(fs) > 5 else [])
+    if any(a in hay for a in aliases(p)) or (cat == "scratch" and name in hay):
         v, why = "keep", "실행 중이거나 열려 있음"
     elif age < 1:
         v, why = "keep", "최근 24시간 안에 바뀜"
     elif cat == "drops":
         v, why = "ask", "원본이 여기뿐일 수 있음(항상 사람이 결정)"
     elif cat == "attach":
-        if os.path.isdir(p) and not os.path.islink(p):  # 경로가 업로드 ID 폴더라 안의 파일 이름을 보여 준다
-            fs = sorted(os.listdir(p))
-            meta["names"] = fs[:5] + ([f"…외 {len(fs) - 5}개"] if len(fs) > 5 else [])
         if cl is None:
             v, why = "ask", "Orca DB를 못 읽어 채팅 소속을 알 수 없음"
         elif name in cl:
@@ -159,7 +199,7 @@ def children(parent, hay, now):
     for n in sorted(os.listdir(sp)):
         p = os.path.join(sp, n)
         m = os.lstat(p)
-        if m.st_uid != UID or p in hay or not (os.path.islink(p) or os.path.isdir(p) or os.path.isfile(p)):
+        if m.st_uid != UID or any(a in hay for a in aliases(p)) or not (os.path.islink(p) or os.path.isdir(p) or os.path.isfile(p)):
             continue
         size, files, mt, doc = walk_stat(p)
         age = (now - mt) / DAY
@@ -213,6 +253,10 @@ def human(b):
         b /= 1024
 
 
+def unavailable(cat):
+    return drops_state()[1] if cat == "drops" and drops_state()[0] == "unavailable" else None
+
+
 def cmd_scan(a):
     items = discover()
     cats = []
@@ -222,7 +266,8 @@ def cmd_scan(a):
         vs = {v: {"count": sum(i["verdict"] == v for i in its), "bytes": sum(i["bytes"] for i in its if i["verdict"] == v)} for v in ("safe", "ask", "keep")}
         cats.append({"id": c, "label": label, "count": len(its), "bytes": sum(i["bytes"] for i in its),
                      "last_used": max((i["last_used"] for i in its), default=None), "verdicts": vs,
-                     "ask_children": {"count": len(kids), "bytes": sum(i["bytes"] for i in kids)}})
+                     "ask_children": {"count": len(kids), "bytes": sum(i["bytes"] for i in kids)},
+                     **({"unavailable": bad} if (bad := unavailable(c)) else {})})
     safe = sum(i["bytes"] for i in items if i["verdict"] == "safe")
     if a.json and a.top:  # 패널용 축소 출력: 요약 1줄 + 크기순 상위 N개(keep 제외)를 항목당 1줄로
         # 분류를 고르면 keep 도 포함(이유와 함께). 전체 보기는 keep 제외.
@@ -242,6 +287,9 @@ def cmd_scan(a):
     for c in cats:
         v = c["verdicts"]
         ch = c["ask_children"]
+        if c.get("unavailable"):
+            print(f"{c['label']:<22}확인 불가: {c['unavailable']}")
+            continue
         print(f"{c['label']:<22}{c['count']:>5}개 {human(c['bytes']):>8}  " + "  ".join(f"{k} {v[k]['count']}/{human(v[k]['bytes'])}" for k in v)
               + (f"  (keep 안의 ask {ch['count']}/{human(ch['bytes'])} 포함됨)" if ch["count"] else ""))
     print(f"\n바로 확보 가능(safe): {human(safe)}")
@@ -260,15 +308,17 @@ def remove(p):
 
 def delete(paths, allowed, dry):
     """삭제 직전에 다시 판정한다. 열거된 항목이 아니면(루트 밖·루트 자체·모르는 접두사) 거부."""
-    paths = [os.path.abspath(p) for p in paths]
+    orig = [os.path.abspath(p) for p in paths]
+    paths = [canonical(p) for p in orig]  # drops 는 ~/.orca/drops, 링크 대상, 실제 경로 어느 표기로 와도 같은 항목
     found = {i["path"]: i for i in discover(set(paths))}
     res = {"dry_run": dry, "deleted": [], "refused": [], "freed_bytes": 0}
-    for p in paths:
+    for o, p in zip(orig, paths):
         i = found.get(p)
         if not i:
-            res["refused"].append({"path": p, "reason": "정리 대상 루트의 항목이 아님"})
+            bad = unavailable("drops") if p.startswith(str(DROPS_ROOT) + os.sep) else None
+            res["refused"].append({"path": o, "reason": ("확인 불가: " + bad) if bad else "정리 대상 루트의 항목이 아님"})
         elif i["verdict"] not in allowed:
-            res["refused"].append({"path": p, "reason": f"{i['verdict']}: {i['reason']}"})
+            res["refused"].append({"path": o, "reason": f"{i['verdict']}: {i['reason']}"})
         else:
             try:
                 if not dry:
@@ -276,9 +326,9 @@ def delete(paths, allowed, dry):
                     LOG.parent.mkdir(parents=True, exist_ok=True)
                     with open(LOG, "a") as f:
                         f.write(json.dumps({"at": time.strftime("%Y-%m-%dT%H:%M:%S"), "path": p, "bytes": i["bytes"], "verdict": i["verdict"], "last_used": i["last_used"]}, ensure_ascii=False) + "\n")
-                res["deleted"].append({"path": p, "bytes": i["bytes"]}); res["freed_bytes"] += i["bytes"]
+                res["deleted"].append({"path": o, "bytes": i["bytes"]}); res["freed_bytes"] += i["bytes"]
             except OSError as e:
-                res["refused"].append({"path": p, "reason": f"삭제 실패: {e}"})
+                res["refused"].append({"path": o, "reason": f"삭제 실패: {e}"})
     return res
 
 
