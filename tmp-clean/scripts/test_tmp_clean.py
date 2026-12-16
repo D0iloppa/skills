@@ -171,6 +171,25 @@ class T(unittest.TestCase):
         self.assertTrue(all(it[str(p)]["verdict"] == "ask" for p in (a, b, c)))
         self.assertNotIn("duplicates", it[str(other)]); self.assertNotIn("duplicates", it[str(lone)])
 
+    def test_brief_report(self):
+        dr = self.home / ".orca/drops"
+        f = touch(dr / "a.bin", data="x" * 10)
+        r = subprocess.run([sys.executable, CLI, "delete", str(f), str(self.b / "nope"), "--json", "--brief"], env=self.env, capture_output=True, text=True)
+        o = json.loads(r.stdout)
+        self.assertEqual((o["deleted_count"], o["freed_bytes"], o["refused_count"]), (1, 10, 1))
+        self.assertNotIn("deleted", o)
+        self.assertFalse(f.exists())
+
+    def test_scan_top_lines(self):
+        dr = self.home / ".orca/drops"
+        for n, d in (("big", "x" * 900), ("mid", "x" * 500), ("small", "x")):
+            touch(dr / n, data=d)
+        r = subprocess.run([sys.executable, CLI, "scan", "--json", "--top", "2"], env=self.env, capture_output=True, text=True)
+        lines = [json.loads(l) for l in r.stdout.splitlines()]
+        self.assertEqual(lines[0]["items"], 2)
+        self.assertEqual(lines[0]["omitted"]["count"], 1)
+        self.assertEqual([os.path.basename(i["path"]) for i in lines[1:]], ["big", "mid"])
+
 
 if __name__ == "__main__":
     unittest.main()

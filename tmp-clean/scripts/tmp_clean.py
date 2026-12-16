@@ -221,6 +221,15 @@ def cmd_scan(a):
                      "last_used": max((i["last_used"] for i in its), default=None), "verdicts": vs,
                      "ask_children": {"count": len(kids), "bytes": sum(i["bytes"] for i in kids)}})
     safe = sum(i["bytes"] for i in items if i["verdict"] == "safe")
+    if a.json and a.top:  # 패널용 축소 출력: 요약 1줄 + 크기순 상위 N개(keep 제외)를 항목당 1줄로
+        pool = sorted((i for i in items if i["verdict"] != "keep"), key=lambda i: -i["bytes"])
+        rest = pool[a.top:]
+        dump = lambda o: json.dumps(o, ensure_ascii=False, separators=(",", ":"))
+        print(dump({"scanned_at": time.strftime("%Y-%m-%dT%H:%M:%S"), "safe_bytes": safe, "categories": cats,
+                    "omitted": {"count": len(rest), "bytes": sum(i["bytes"] for i in rest)}, "items": len(pool) - len(rest)}))
+        for i in pool[:a.top]:
+            print(dump({k: i[k] for k in ("path", "category", "bytes", "last_used", "verdict", "reason") if k in i}))
+        return 0
     if a.json:
         print(json.dumps({"scanned_at": time.strftime("%Y-%m-%dT%H:%M:%S"), "safe_bytes": safe, "categories": cats, "items": items}, ensure_ascii=False, indent=1))
         return 0
@@ -267,8 +276,12 @@ def delete(paths, allowed, dry):
     return res
 
 
-def report(res, as_json):
-    if as_json:
+def report(res, as_json, brief=False):
+    if as_json and brief:  # 패널용: 항목 목록 대신 건수만, 거부는 앞 50개만
+        out = {"dry_run": res["dry_run"], "deleted_count": len(res["deleted"]), "freed_bytes": res["freed_bytes"],
+               "refused_count": len(res["refused"]), "refused": res["refused"][:50]}
+        print(json.dumps(out, ensure_ascii=False, separators=(",", ":")))
+    elif as_json:
         print(json.dumps(res, ensure_ascii=False, indent=1))
     else:
         tag = "삭제 예정" if res["dry_run"] else "삭제"
@@ -284,8 +297,11 @@ def main(argv=None):
     for n in ("scan", "clean", "delete"):
         s = sub.add_parser(n)
         s.add_argument("--json", action="store_true")
+        if n == "scan":
+            s.add_argument("--top", type=int, metavar="N", help="--json 과 함께: 요약 1줄 + 상위 N개 항목을 줄당 1개로(keep 제외)")
         if n != "scan":
             s.add_argument("--dry-run", action="store_true")
+            s.add_argument("--brief", action="store_true", help="--json 과 함께: 삭제 항목 목록 대신 건수·용량만")
         if n == "delete":
             s.add_argument("paths", nargs="+")
     a = ap.parse_args(argv)
@@ -295,7 +311,7 @@ def main(argv=None):
         res = delete([i["path"] for i in discover() if i["verdict"] == "safe"], {"safe"}, a.dry_run)
     else:
         res = delete(a.paths, {"safe", "ask"}, a.dry_run)
-    return report(res, a.json)
+    return report(res, a.json, a.brief)
 
 
 if __name__ == "__main__":

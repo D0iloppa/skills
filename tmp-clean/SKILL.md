@@ -17,6 +17,10 @@ drops에서 내용이 같은 파일은 이유와 `duplicates`에 표시된다(�
 4. 고른 것만 `delete <경로>...`. CLI가 거부한 항목(`refused`)은 이유와 함께 알린다.
 5. 한국어로 짧게 보고: 확보한 용량, 지운 건수, 남은 ask 합계.
 
+## Orca 패널 (plugin/)
+`plugin/` 은 메인 PC Orca의 오른쪽 패널 플러그인이다. worker가 host API(`terminal.create`/`terminal.read`)로 이 서버 워크스페이스에 터미널을 열어 CLI를 돌린다. 패널용 옵션: `scan --json --top N`(요약 1줄 + 상위 N개 항목을 줄당 1개로, keep 제외), `clean|delete --json --brief`(건수·용량만).
+설정 3개: `cliPath`(기본 `~/.claude/skills/tmp-clean/scripts/tmp_clean.py`), `workspacePath`(기본 `/DEVELOP`), `fakeRoot`(시험용 `TMP_CLEAN_BASE`, 평소엔 비움). 설치는 도일이 Orca에서 승인한다(`orca plugin dev load <plugin 폴더>`).
+
 ## 주의
 - 삭제는 되돌릴 수 없다. 의심스러우면 `--dry-run`으로 먼저 보여준다.
 - 이 스킬은 CLI가 열거하는 항목만 지운다. 임의 경로를 `rm`으로 지우지 않는다.
