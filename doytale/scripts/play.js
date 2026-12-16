@@ -2,7 +2,8 @@
 'use strict';
 // doytale 스킬의 결정적 부분: 세계관 읽기·프롬프트 조립·대화 기록·기억·주사위. 연기는 이 채팅의 에이전트가 한다.
 // 세계관·카드·로어북·프롬프트 템플릿은 DOYTALE 앱의 엔진(읽기 전용 공개 진입점 host.js)을 그대로 쓴다.
-// 앱 DB(~/.doytale/data)와 .env 는 열지 않는다. 쓰는 곳은 <데이터 홈>/play/ 뿐이다.
+// 앱 DB 는 열지 않는다. .env 는 그림을 그릴 때만 앱의 설정 로더로 이 프로세스 안에서 읽고, 값은 출력·저장하지 않는다.
+// 쓰는 곳은 <데이터 홈>/play/ 와 Orca 챗의 화면 폴더(ORCA_CHAT_SCRATCH_DIR)뿐이다.
 
 const fs = require('node:fs');
 const os = require('node:os');
@@ -47,7 +48,11 @@ function active(sid) {
   return p.chat && p.chat.sid === sid ? p : null;
 }
 const mustActive = () => active(SID) || die('이 채팅에서 진행 중인 세션이 없다. start 또는 resume을 먼저 한다');
-const addTurn = (p, role, text) => p.turns.push({ id: `t${(p.seq = (p.seq || 0) + 1)}`, role, text: text.trim(), at: new Date().toISOString() });
+const VISUAL = /^::orca-visual\{.*\}[ \t]*$/gm; // 화면 표시용 줄은 이야기가 아니다
+function addTurn(p, role, text) {
+  const t = text.replace(VISUAL, '').trim();
+  if (t) p.turns.push({ id: `t${(p.seq = (p.seq || 0) + 1)}`, role, text: t, at: new Date().toISOString() });
+}
 const last = (p) => p.turns[p.turns.length - 1];
 
 // ---------- 채팅 기록 동기화 ----------
@@ -175,7 +180,50 @@ function brief(p) {
     room -= t.length; lines.unshift(t);
   }
   if (p.chat) { p.chat.seen = []; p.chat.stale = false; }
-  return `${head}\n\n# 최근 대화 원문${i >= from ? ` (그 앞 ${i - from + 1}턴은 길어서 뺐다 — 기록 파일에 있다)` : ''}\n${lines.join('\n\n')}`;
+  const art = (p.images || []).slice(-10).map((d) => `- ${d.id}: ${[...d.prompt].slice(0, 80).join('').replace(/\s+/g, ' ')}`).join('\n');
+  return `${head}${art ? `\n\n# 그린 그림(사용자가 다시 보자고 하면 image --show <id>)\n${art}` : ''}\n\n# 최근 대화 원문${i >= from ? ` (그 앞 ${i - from + 1}턴은 길어서 뺐다 — 기록 파일에 있다)` : ''}\n${lines.join('\n\n')}`;
+}
+
+// ---------- 장면 이미지 ----------
+/**
+ * 앱의 그림 모드(server/images.js)를 그대로 쓴다: 프롬프트 조립·인물 초상 참조·길이와 하루 한도·호출. 저장소만 대화 기록(p.images)으로 바꿔 끼운다.
+ * 파일은 play/images/pl_0000<세션>/ 에 쓰인다. 앱 DB 를 열지 않으므로 앱 콘솔에서 바꾼 그림 모델·사용량 집계와는 이어지지 않는다(모델은 .env 의 것).
+ */
+const artId = (p) => `pl_0000${p.id.replace('-', '')}`; // 앱의 id 형식(접두_18자)에 맞춘 그림 폴더 이름
+function painter(p, why) {
+  const { loadServerConfig } = host().config;
+  const { createImages, createWorlds } = host().session;
+  const { dayOf } = require(path.join(REPO, 'server/util.js'));
+  const config = loadServerConfig();
+  const appImages = path.join(config.dataDir, 'images');
+  const ofDay = (day) => { // 하루 한도는 앱에서 그린 것까지 합쳐 센다(파일 날짜만 본다)
+    let n = all().flatMap((x) => x.images || []).filter((d) => d.day === day).length;
+    try { for (const d of fs.readdirSync(appImages)) for (const f of fs.readdirSync(path.join(appImages, d))) if (/^im_\w+\.\w+$/.test(f) && dayOf(fs.statSync(path.join(appImages, d, f)).mtime, config.tz) === day) n += 1; } catch { /* 앱 이미지 폴더가 없다 */ }
+    return n;
+  };
+  const store = {
+    count: (_c, w) => ofDay(w.day),
+    find: () => [],
+    put: (_c, doc) => { const q = load(p.id); (q.images = q.images || []).push(doc); save(q); }, // 그리는 동안 바뀐 기록을 덮지 않게 다시 읽는다
+  };
+  const { createClient } = require(path.join(REPO, 'engine/llm/client.js'));
+  return createImages({
+    store, config: { ...config, dataDir: PLAY }, usage: { record() {} }, log: { warn: (x) => Object.assign(why, x) }, worlds: createWorlds({ root: WORLDS, ttlMs: 60000 }),
+    llm: createClient({ baseUrl: config.llm.omniroute_url, apiKey: config.llm.api_key }),
+  });
+}
+/** 답변에 그림을 띄우는 방법을 돌려준다. Orca 챗이 아니면 파일 경로만. */
+function display(p, doc) {
+  const file = path.join(PLAY, 'images', artId(p), `${doc.id}.${doc.ext}`);
+  const dir = process.env.ORCA_CHAT_SCRATCH_DIR;
+  const tell = `그림 파일: ${file}`;
+  if (!dir || !fs.existsSync(dir)) return `${tell}\n→ 이 채팅은 그림을 띄울 수 없다. 사용자에게 이 경로를 알려 준다.`;
+  if (doc.bytes > 8 * 1024 * 1024) return `${tell}\n→ 8MB를 넘어 답변 안에 띄울 수 없다. 사용자에게 이 경로를 알려 준다.`;
+  const name = `doytale-${doc.id}-${crypto.randomBytes(2).toString('hex')}`;
+  const esc = (t) => t.replace(/[&<>"]/g, (c) => `&#${c.charCodeAt(0)};`);
+  fs.copyFileSync(file, path.join(dir, `${name}.${doc.ext}`));
+  fs.writeFileSync(path.join(dir, `${name}.html`), `<!doctype html><html lang="ko"><meta charset="utf-8"><title>${esc(p.title)}</title><body style="margin:0;background:var(--background,#fff)"><img src="${name}.${doc.ext}" alt="${esc(doc.prompt)}" style="display:block;width:100%;max-width:640px;height:auto;border-radius:var(--radius,8px)"></body></html>\n`);
+  return `${tell}\n→ 답변에 아래 줄을 코드블록 밖에 그대로 한 줄로 넣는다.\n::orca-visual{file="${name}.html" title="${p.title.replace(/["{}]/g, '')}"}`;
 }
 
 /** 이번 입력에 걸리는 로어·인물 참고. 이미 이 채팅에 준 문단은 다시 주지 않는다. */
@@ -291,6 +339,24 @@ const CMD = {
     const sum = r.reduce((a, b) => a + b, 0) + (m[3].match(/[+-]\d+/g) || []).reduce((a, b) => a + Number(b), 0);
     const crit = n === 1 && sides === 20 ? { 20: ' 대성공', 1: ' 대실패' }[r[0]] || '' : '';
     return `[주사위 결과] ${n}d${sides}${m[3]} = [${r.join(', ')}]${m[3]} → ${sum}${m[4] ? ` (DC${m[4]} ${sum >= Number(m[4]) ? '성공' : '실패'})` : ''}${crit}`;
+  },
+  async image(o) { // 사용자가 그려 달라고 할 때만. --show [id] 는 이미 그린 것을 다시 띄운다
+    const p = sync(mustActive(), { settle: false });
+    if (!o.keep && last(p).role === 'user' && p.turns.length > 1) p.turns.pop(); // "그려줘"는 이야기가 아니다
+    save(p);
+    if (o.show) {
+      const list = p.images || [];
+      const doc = o.show === true ? list[list.length - 1] : list.find((d) => d.id === o.show);
+      return display(p, doc || die(list.length ? `그런 그림이 없다. 있는 것: ${list.map((d) => d.id).join(', ')}` : '이 세션에서 그린 그림이 없다'));
+    }
+    const key = o.card ? findCard(findWorld(p.world.title), o.card).key : p.card && p.card.key;
+    const { supportsRefs } = require(path.join(REPO, 'server/models.js'));
+    const why = {};
+    const pen = painter(p, why);
+    try {
+      const doc = await pen.generate({ user: { id: 'owner', role: 'owner' }, session: { id: artId(p), world_uid: p.world.uid, world_name: p.world.title, head_turn_id: last(p).id }, prompt: stdin(), cardKey: key, portrait: !!key && supportsRefs(pen.defaults().model) });
+      return display(p, doc);
+    } catch (e) { throw e.status ? new Fail(`${e.message}${why.code ? ` (${why.code}${why.status ? ` ${why.status}` : ''})` : ''}`) : e; } // 앱이 사용자에게 보이려고 쓴 문구다
   },
   async tool({ _: [name], ...o }) { // 운세 세계관(world.json tools)의 계산: 앱과 같은 함수. 값은 --키 값으로 받는다(JSON 인자는 기본 권한 모드에서 막힌다)
     const p = mustActive();

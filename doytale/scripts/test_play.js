@@ -4,7 +4,7 @@ const assert = require('node:assert');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const { spawnSync } = require('node:child_process');
+const { spawn, spawnSync } = require('node:child_process');
 
 const T = fs.mkdtempSync(path.join(os.tmpdir(), 'doytale-test-'));
 process.on('exit', () => fs.rmSync(T, { recursive: true, force: true }));
@@ -16,8 +16,9 @@ put('worlds/숲/.doytale/cards/guide.json', card('길잡이', 'guide', true));
 put('worlds/숲/.doytale/cards/wolf.json', card('늑대왕', 'npc', false));
 put('worlds/숲/.doytale/lorebook.json', { entries: [{ id: 1, keys: ['은빛호수'], content: '은빛호수에는 문이 있다.', enabled: true, insertion_order: 1, extensions: {} }] });
 
+for (const k of Object.keys(process.env)) if (/^(OMNIROUTE|DOYTALE)_/.test(k)) delete process.env[k]; // 진짜 설정이 섞이지 않게
 const play = (sid, args, input = '') => {
-  const r = spawnSync(process.execPath, [path.join(__dirname, 'play.js'), ...args], { input, encoding: 'utf8', env: { ...process.env, DOYTALE_HOME: `${T}/home`, DOYTALE_WORLDS: `${T}/worlds`, CLAUDE_CONFIG_DIR: `${T}/cfg`, CLAUDE_CODE_SESSION_ID: sid } });
+  const r = spawnSync(process.execPath, [path.join(__dirname, 'play.js'), ...args], { input, encoding: 'utf8', env: { ...process.env, DOYTALE_HOME: `${T}/home`, DOYTALE_WORLDS: `${T}/worlds`, CLAUDE_CONFIG_DIR: `${T}/cfg`, CLAUDE_CODE_SESSION_ID: sid, ORCA_CHAT_SCRATCH_DIR: args[0] === 'image' && sid === 's6' ? `${T}/chat` : '' } });
   return { out: r.stdout, err: r.stderr, code: r.status };
 };
 const ok = (...a) => { const r = play(...a); assert.strictEqual(r.code, 0, r.err); return r.out; };
@@ -102,4 +103,36 @@ assert.match(play('s5', ['start', 'story', '--world', '숲']).err, /루트/);
 assert.match(play('s5', ['start', 'character', '--world', '숲', '--card', '없는이']).err, /없다/);
 assert.strictEqual(play('s5', ['resume', '../../x']).code, 1);
 for (let i = 0; i < 50; i += 1) { const n = Number(ok('x', ['roll', 'd6+2']).match(/→ (\d+)/)[1]); assert(n >= 3 && n <= 8); }
+
+// 그림: 가짜 omniroute 로 앱의 조립·한도·초상 참조를 거쳐 저장하고 답변에 띄울 줄을 낸다. 키와 요청 문구는 기록에 남지 않는다
+const PNG = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==';
+put('worlds/숲/assets/wolf.png', ''); fs.writeFileSync(`${T}/worlds/숲/assets/wolf.png`, Buffer.from(PNG, 'base64'));
+const wolf = card('늑대왕', 'npc', false); wolf.data.extensions['doytale/slug'] = 'wolf'; put('worlds/숲/.doytale/cards/wolf.json', wolf);
+const srv = spawn(process.execPath, ['-e', `require('http').createServer((q,r)=>{let b='';q.on('data',d=>b+=d).on('end',()=>{require('fs').appendFileSync('${T}/req.txt',q.url+' '+b+'\\n');r.end(JSON.stringify({data:[{b64_json:'${PNG}'}]}))})}).listen(0,'127.0.0.1',function(){require('fs').writeFileSync('${T}/port',String(this.address().port))})`]);
+srv.unref(); srv.stdout.destroy(); srv.stderr.destroy(); srv.stdin.destroy();
+process.on('exit', () => srv.kill());
+while (!fs.existsSync(`${T}/port`) || !fs.readFileSync(`${T}/port`, 'utf8')) spawnSync('sleep', ['0.05']);
+put('home/.env', ''); fs.writeFileSync(`${T}/home/.env`, `OMNIROUTE_URL=http://127.0.0.1:${fs.readFileSync(`${T}/port`, 'utf8')}/v1\nOMNIROUTE_API_KEY=sk-test-secret\nDOYTALE_IMAGE_MODEL=codex/x-image\nDOYTALE_IMAGE_DAILY_LIMIT=2\n`, { mode: 0o600 });
+fs.mkdirSync(`${T}/chat`);
+log('s6', U('<command-name>/doytale</command-name>'));
+const pic = idOf(ok('s6', ['start', 'character', '--world', '숲', '--card', '늑대']));
+log('s6', U('그려줘'));
+out = ok('s6', ['image'], '달빛 아래 늑대왕');
+const line_ = out.match(/^::orca-visual\{file="(\S+\.html)" title="[^"]*"\}$/m);
+assert(line_, out);
+const html = fs.readFileSync(`${T}/chat/${line_[1]}`, 'utf8');
+assert(fs.existsSync(`${T}/chat/${html.match(/src="([^"]+)"/)[1]}`));
+const req = fs.readFileSync(`${T}/req.txt`, 'utf8');
+assert.match(req, /^\/v1\/images\/edits/); assert.match(req, /world "숲"[\s\S]*늑대왕[\s\S]*Scene: 달빛 아래/); assert.match(req, /portrait\.png/);
+log('s6', A('TOOL'), A(`여기 있어요.\n${line_[0]}`)); hook('s6', 'Stop', { last_assistant_message: `여기 있어요.\n${line_[0]}` });
+assert.strictEqual(turns(pic).length, 1);
+log('s6', U('문을 연다. 그 장면도 그려줘')); ok('s6', ['image', '--keep'], '문');
+hook('s6', 'Stop', { last_assistant_message: `끼익.\n\n${line_[0]}` });
+assert.deepStrictEqual(turns(pic).slice(1), ['u:문을 연다. 그 장면도 그려줘', 'a:끼익.']);
+assert.match(play('s6', ['image'], '셋째').err, /모두 썼어요/);
+log('s7', U('이어하자')); assert.match(ok('s7', ['resume', pic]), /달빛 아래 늑대왕/);
+out = ok('s7', ['image', '--show', doc(pic).images[0].id]); // Orca 챗이 아니면 경로만
+assert.doesNotMatch(out, /orca-visual/); assert(fs.existsSync(out.match(/그림 파일: (.+)/)[1]));
+assert.strictEqual(fs.readFileSync(`${T}/req.txt`, 'utf8').match(/^\/v1/gm).length, 2);
+assert.doesNotMatch(JSON.stringify(doc(pic)) + html + out, /sk-test-secret/);
 console.log('ok');
