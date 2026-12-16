@@ -6,7 +6,9 @@ description: 에이전트 임시공간(Orca 첨부·붙여넣기 이미지·drop
 # tmp-clean
 
 CLI: `python3 ~/.claude/skills/tmp-clean/scripts/tmp_clean.py <scan|clean|delete> [--json] [--dry-run]`
-(`delete <경로>...` 는 경로를 직접 받는다.) 판정은 CLI가 한다: `safe` 묻지 않고 삭제 / `ask` 사람이 결정 / `keep` 삭제 거부(실행 중·열림·24시간 내 변경).
+(`delete <경로>...` 는 경로를 직접 받는다.) 판정은 CLI가 한다: `safe` 묻지 않고 삭제 / `ask` 사람이 결정(7일 안 된 작은 항목, 채팅에 속한 첨부, 문서류, drops 포함) / `keep` 삭제 거부(실행 중·열림·24시간 내 변경 세 경우뿐).
+사용 중인 세션(keep)의 scratchpad 안에서 3일 넘게 안 바뀐 10MB 이상 직계 항목은 `ask`로 따로 나온다(JSON `parent` 필드, 이유 "사용 중인 세션의 오래된 파일"). 세션 폴더 자체는 지워지지 않고 그 항목만 delete된다. 분류 합계에는 부모만 들어가고 자식은 `ask_children`에 따로 센다.
+drops에서 내용이 같은 파일은 이유와 `duplicates`에 표시된다(판정은 ask).
 
 ## 흐름
 1. `scan` 실행. 분류별 크기와 safe 용량을 확인한다. "보기만" 요청이면 여기서 결과를 보고하고 끝낸다.

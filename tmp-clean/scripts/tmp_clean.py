@@ -13,7 +13,8 @@ TMP = Path(BASE, "tmp") if BASE else Path("/tmp")
 UID = os.getuid()
 LOG = HOME / ".local/state/tmp-clean.log"
 DOC_EXT = {".hwp", ".hwpx", ".doc", ".docx", ".xls", ".xlsx", ".ppt", ".pptx", ".pdf", ".odt", ".ods", ".odp"}
-BIG = 50 << 20  # 7일 안 된 것 중 이 이상이면 ask
+CHILD_MIN = 10 << 20  # 사용 중인 세션 안쪽 항목: 이 이상, 3일 넘게 안 바뀐 것만 ask로 낸다
+import hashlib
 # void-ai-launcher/test/*.test.js 의 fs.mkdtempSync 접두사 (+ mkdtemp 의 6자 접미사)
 TEST_RE = re.compile(r"^(vbl-test|vv-t|vb-test|void-chrome|vbo-t)-[A-Za-z0-9]{6}$")
 CATS = {"paste": "터미널 붙여넣기 이미지", "attach": "Orca 채팅 첨부", "drops": "Orca drops(끌어놓기)",
@@ -135,20 +136,71 @@ def judge(cat, p, hay, cl, now):
         elif age >= 7:
             v, why = "safe", "어느 채팅에도 속하지 않고 7일 넘음"
         else:
-            v, why = ("ask", "7일 안 됨, 큼") if size >= BIG else ("keep", "7일 안 됨(Orca가 7일 뒤 정리)")
+            v, why = "ask", "7일 안 됨(Orca가 7일 뒤 스스로 정리)"
     elif cat == "scratch" and doc:
         v, why = "ask", "문서류(hwp/docx/xlsx/pdf 등)가 들어 있음"
     elif age >= (1 if cat == "testres" else 7):
         v, why = "safe", f"{int(age)}일 넘게 안 쓰임"
     else:
-        v, why = ("ask", "7일 안 됨, 큼") if size >= BIG else ("keep", "7일 안 됨, 작음")
+        v, why = "ask", "7일 안 됨"
     return {"path": p, "category": cat, "bytes": size, "files": n, "last_used": time.strftime("%Y-%m-%dT%H:%M:%S", time.localtime(mt)),
             "age_days": round(age, 1), "verdict": v, "reason": why, **meta}
 
 
+def children(parent, hay, now):
+    """keep인 scratch 세션의 scratchpad 직계 항목 중 오래되고 큰 것 → ask(절대 safe 아님)."""
+    sp = os.path.join(parent["path"], "scratchpad")
+    if os.path.islink(sp) or not os.path.isdir(sp):
+        return []
+    out = []
+    for n in sorted(os.listdir(sp)):
+        p = os.path.join(sp, n)
+        m = os.lstat(p)
+        if m.st_uid != UID or p in hay or not (os.path.islink(p) or os.path.isdir(p) or os.path.isfile(p)):
+            continue
+        size, files, mt, _ = walk_stat(p)
+        age = (now - mt) / DAY
+        if age >= 3 and size >= CHILD_MIN:
+            out.append({"path": p, "category": "scratch", "parent": parent["path"], "bytes": size, "files": files,
+                        "last_used": time.strftime("%Y-%m-%dT%H:%M:%S", time.localtime(mt)), "age_days": round(age, 1),
+                        "verdict": "ask", "reason": f"사용 중인 세션의 오래된 파일({int(age)}일 안 바뀜)"})
+    return out
+
+
+def mark_duplicates(items):
+    """drops 에서 크기가 같은 파일끼리만 sha256 비교. 판정은 그대로 ask."""
+    by = {}
+    for i in items:
+        if i["category"] == "drops" and i["bytes"] and os.path.isfile(i["path"]) and not os.path.islink(i["path"]):
+            by.setdefault(i["bytes"], []).append(i)
+    for grp in (g for g in by.values() if len(g) > 1):
+        h = {}
+        for i in grp:
+            d = hashlib.sha256()
+            with open(i["path"], "rb") as f:
+                for blk in iter(lambda: f.read(1 << 20), b""):
+                    d.update(blk)
+            h.setdefault(d.hexdigest(), []).append(i)
+        for same in (g for g in h.values() if len(g) > 1):
+            for i in same:
+                i["duplicates"] = [o["path"] for o in same if o is not i]
+                i["reason"] += " · 내용이 같은 파일: " + ", ".join(os.path.basename(o) for o in i["duplicates"])
+
+
 def discover(only=None):
     hay, cl, now = live_haystack(), claims(), time.time()
-    return [judge(c, p, hay, cl, now) for c, p in candidates() if only is None or p in only]
+    out = []
+    for c, p in candidates():
+        if only is not None and not any(o == p or o.startswith(p + os.sep) for o in only):
+            continue
+        i = judge(c, p, hay, cl, now)
+        if only is None or p in only:
+            out.append(i)
+        if c == "scratch" and i["verdict"] == "keep":
+            out += [k for k in children(i, hay, now) if only is None or k["path"] in only]
+    if only is None:
+        mark_duplicates(out)
+    return out
 
 
 def human(b):
@@ -162,17 +214,21 @@ def cmd_scan(a):
     items = discover()
     cats = []
     for c, label in CATS.items():
-        its = [i for i in items if i["category"] == c]
+        its = [i for i in items if i["category"] == c and "parent" not in i]  # 자식은 부모에 포함돼 있어 합계에서 제외
+        kids = [i for i in items if i["category"] == c and "parent" in i]
         vs = {v: {"count": sum(i["verdict"] == v for i in its), "bytes": sum(i["bytes"] for i in its if i["verdict"] == v)} for v in ("safe", "ask", "keep")}
         cats.append({"id": c, "label": label, "count": len(its), "bytes": sum(i["bytes"] for i in its),
-                     "last_used": max((i["last_used"] for i in its), default=None), "verdicts": vs})
+                     "last_used": max((i["last_used"] for i in its), default=None), "verdicts": vs,
+                     "ask_children": {"count": len(kids), "bytes": sum(i["bytes"] for i in kids)}})
     safe = sum(i["bytes"] for i in items if i["verdict"] == "safe")
     if a.json:
         print(json.dumps({"scanned_at": time.strftime("%Y-%m-%dT%H:%M:%S"), "safe_bytes": safe, "categories": cats, "items": items}, ensure_ascii=False, indent=1))
         return 0
     for c in cats:
         v = c["verdicts"]
-        print(f"{c['label']:<22}{c['count']:>5}개 {human(c['bytes']):>8}  " + "  ".join(f"{k} {v[k]['count']}/{human(v[k]['bytes'])}" for k in v))
+        ch = c["ask_children"]
+        print(f"{c['label']:<22}{c['count']:>5}개 {human(c['bytes']):>8}  " + "  ".join(f"{k} {v[k]['count']}/{human(v[k]['bytes'])}" for k in v)
+              + (f"  (keep 안의 ask {ch['count']}/{human(ch['bytes'])} 포함됨)" if ch["count"] else ""))
     print(f"\n바로 확보 가능(safe): {human(safe)}")
     ask = sorted((i for i in items if i["verdict"] == "ask"), key=lambda i: -i["bytes"])
     for i in ask[:10]:

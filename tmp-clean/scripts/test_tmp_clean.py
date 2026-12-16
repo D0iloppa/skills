@@ -121,6 +121,56 @@ class T(unittest.TestCase):
         log = [json.loads(l) for l in (self.home / ".local/state/tmp-clean.log").read_text().splitlines()]
         self.assertEqual({l["path"] for l in log}, gone)
 
+    def test_running_session_old_children_ask(self):
+        d = self.cl / "proj" / "run-sess-dddddddd"; sp = d / "scratchpad"
+        for n, mb in (("big_old", 11), ("small_old", 1), ("open_big", 11), ("fresh_big", 11)):
+            os.truncate(touch(sp / n / "f"), mb << 20)
+            if n != "fresh_big":
+                age_tree(sp / n)
+        os.truncate(touch(sp / "loose.bin", age=OLD), 12 << 20)
+        age_tree(d)
+        os.utime(sp / "fresh_big", None)
+        p = subprocess.Popen(["sleep", "30"], cwd=sp / "open_big")
+        try:
+            r = self.run_cli("scan"); it = {i["path"]: i for i in r["items"]}
+            self.assertEqual(it[str(d)]["verdict"], "keep")
+            kids = {k for k, v in it.items() if v.get("parent") == str(d)}
+            self.assertEqual(kids, {str(sp / "big_old"), str(sp / "loose.bin")})
+            self.assertTrue(all(it[k]["verdict"] == "ask" and "사용 중인 세션" in it[k]["reason"] for k in kids))
+            cat = next(c for c in r["categories"] if c["id"] == "scratch")
+            self.assertEqual(cat["bytes"], it[str(d)]["bytes"])  # 부모·자식 이중 합산 없음
+            self.assertEqual(cat["ask_children"]["count"], 2)
+            self.assertEqual(self.run_cli("clean")["deleted"], [])
+            self.assertEqual(len(self.run_cli("delete", str(d))["refused"]), 1)
+            self.assertEqual(len(self.run_cli("delete", str(sp / "open_big"))["refused"]), 1)
+            self.assertEqual(len(self.run_cli("delete", str(sp / "big_old"))["deleted"]), 1)
+        finally:
+            p.kill(); p.wait()
+        self.assertTrue(d.exists() and not (sp / "big_old").exists() and (sp / "loose.bin").exists())
+
+    def test_young_small_items_ask_not_keep(self):
+        three = time.time() - 3 * 86400
+        paste = touch(self.tmp / "orca-paste-4-young.png", age=three)
+        att = self.home / ".orca/agent-session-attachments/free2"; touch(att / "p.png", age=three); age_tree(att, three)
+        self.db([])
+        sc = self.scratch("young-sess-eeeeeeee", age=three)
+        it = self.scan()
+        for p in (paste, att, sc):
+            self.assertEqual(it[str(p)]["verdict"], "ask", p)
+        self.assertEqual(self.run_cli("clean")["deleted"], [])
+        self.assertEqual(len(self.run_cli("delete", str(paste), str(att), str(sc))["deleted"]), 3)
+
+    def test_drops_duplicates_marked(self):
+        dr = self.home / ".orca/drops"
+        a, b, c = (touch(dr / n, data="same" * 50) for n in ("a.tar.gz", "a.tar copy.gz", "a copy 2.gz"))
+        other = touch(dr / "other.bin", data="diff" * 50)  # 크기 같고 내용 다름
+        lone = touch(dr / "lone.bin", data="z")
+        it = self.scan()
+        self.assertEqual(set(it[str(a)]["duplicates"]), {str(b), str(c)})
+        self.assertIn("내용이 같은 파일", it[str(a)]["reason"])
+        self.assertTrue(all(it[str(p)]["verdict"] == "ask" for p in (a, b, c)))
+        self.assertNotIn("duplicates", it[str(other)]); self.assertNotIn("duplicates", it[str(lone)])
+
 
 if __name__ == "__main__":
     unittest.main()
