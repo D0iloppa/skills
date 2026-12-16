@@ -1,5 +1,7 @@
-// 서버의 tmp_clean.py 를 Orca가 이미 맺은 연결(host API terminal.create/read)로 실행한다.
-// 새 포트·키·웹서버 없음. 출력은 마커 사이의 줄만 읽는다.
+// 서버의 tmp_clean.py 를 Orca가 이미 맺은 연결로 실행한다: 메인 PC의 `orca terminal create/read/close --environment <서버>`.
+// (host API workspace.list 는 메인 PC 자신의 워크스페이스만 줘서 원격 서버를 잡지 못한다.) 새 포트·키·웹서버 없음. 출력은 마커 사이의 줄만 읽는다.
+import { execFile } from 'node:child_process'
+import { dirname, join } from 'node:path'
 import type { OrcaWorkerApi } from 'orca/worker'
 import { CATEGORIES, type DeleteData, type ScanData } from './protocol'
 
@@ -11,23 +13,61 @@ const q = (s: string) => `'${s.replace(/'/g, `'\\''`)}'`
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms))
 const fail = (message: string) => Object.assign(new Error(message), { code: 'tmp_clean_failed' })
 
-type Cfg = { cli: string; workspacePath: string; fakeRoot: string }
+type Cfg = { cli: string; workspacePath: string; environment: string; fakeRoot: string }
 
 async function config(orca: OrcaWorkerApi): Promise<Cfg> {
   const s = await orca.settings.get()
   const str = (k: string) => (typeof s[k] === 'string' ? (s[k] as string).trim() : '')
-  const cfg = { cli: str('cliPath'), workspacePath: str('workspacePath'), fakeRoot: str('fakeRoot') }
+  const cfg = { cli: str('cliPath'), workspacePath: str('workspacePath'), environment: str('environment'), fakeRoot: str('fakeRoot') }
   for (const v of Object.values(cfg)) if (/[\u0000-\u001f]/.test(v)) throw fail('설정에 제어 문자가 있습니다.')
   if (!cfg.cli) throw fail('설정에 tmp_clean.py 경로가 없습니다.')
+  if (!cfg.environment || !/^[\w.:@-]+$/.test(cfg.environment)) throw fail('설정의 Orca 환경 이름이 올바르지 않습니다.')
+  if (!cfg.workspacePath) throw fail('설정에 워크스페이스 경로가 없습니다.')
   return cfg
 }
 
-async function workspaceId(orca: OrcaWorkerApi, path: string): Promise<string> {
-  const { workspaces } = await orca.host.call('workspace.list')
-  const norm = (p: string) => (p.length > 1 ? p.replace(/\/+$/, '') : p)
-  const w = workspaces.find((x) => norm(x.path) === norm(path))
-  if (!w) throw fail(`워크스페이스 ${path} 를 Orca에서 찾지 못했습니다. 설정의 워크스페이스 경로를 확인하세요.`)
-  return w.id
+/** 메인 PC의 orca CLI. 셸을 거치지 않고(execFile) 인자를 그대로 넘기므로 cmd.exe 따옴표 문제가 없다. */
+function orcaExe(): string[] {
+  // 워커는 Orca 앱 실행 파일로 돈다(process.execPath). 설치 폴더의 resources/bin/orca.exe 가 CLI다.
+  const local = process.env.LOCALAPPDATA
+  return [
+    join(dirname(process.execPath), 'resources', 'bin', 'orca.exe'),
+    ...(local ? [join(local, 'Programs', 'orca', 'resources', 'bin', 'orca.exe')] : []),
+    'orca.exe'
+  ]
+}
+
+function execOrca(args: string[]): Promise<string> {
+  const tryExe = (i: number): Promise<string> =>
+    new Promise((resolve, reject) => {
+      const exes = orcaExe()
+      // 워커 환경의 ELECTRON_RUN_AS_NODE 는 CLI가 앱을 node 로 띄우게 하므로 넘기지 않는다.
+      const { ELECTRON_RUN_AS_NODE: _drop, ...env } = process.env
+      execFile(exes[i], args, { encoding: 'utf8', timeout: 30_000, maxBuffer: 1 << 26, windowsHide: true, env }, (err, stdout, stderr) => {
+        if (err && (err as NodeJS.ErrnoException).code === 'ENOENT' && i + 1 < exes.length) return resolve(tryExe(i + 1))
+        if (err && !stdout) return reject(fail(`orca CLI 실패: ${String(stderr || err.message).slice(0, 300)}`))
+        resolve(stdout)
+      })
+    })
+  return tryExe(0)
+}
+
+// 시험에서 바꿔 끼운다.
+let orcaCli: (args: string[]) => Promise<string> = execOrca
+export function _setOrcaCli(f: typeof orcaCli): void {
+  orcaCli = f
+}
+
+async function orcaJson(cfg: Cfg, args: string[]): Promise<any> {
+  const out = await orcaCli([...args, '--environment', cfg.environment, '--json'])
+  let j: any
+  try {
+    j = JSON.parse(out)
+  } catch {
+    throw fail(`orca CLI 출력을 읽지 못했습니다: ${out.slice(0, 300)}`)
+  }
+  if (!j.ok) throw fail(`orca CLI 오류: ${j.error?.message ?? out.slice(0, 300)}`)
+  return j.result
 }
 
 function shellLine(cfg: Cfg, tag: string, args: string[]): string {
@@ -39,26 +79,25 @@ function shellLine(cfg: Cfg, tag: string, args: string[]): string {
 }
 
 /** 명령을 새 터미널에서 돌리고 마커 사이 줄을 돌려준다. 끝나면 터미널을 닫는다. */
-async function run(orca: OrcaWorkerApi, cfg: Cfg, args: string[]): Promise<string[]> {
-  const workspace = await workspaceId(orca, cfg.workspacePath)
+async function run(cfg: Cfg, args: string[]): Promise<string[]> {
   const tag = Math.random().toString(36).slice(2, 10)
-  const { terminalId } = await orca.host.call('terminal.create', {
-    workspaceId: workspace,
-    title: 'tmp-clean',
-    command: shellLine(cfg, tag, args)
-  })
+  const created = await orcaJson(cfg, [
+    'terminal', 'create', '--worktree', `path:${cfg.workspacePath}`, '--title', 'tmp-clean', '--command', shellLine(cfg, tag, args)
+  ])
+  const handle: string = created.terminal.handle
   try {
     const t0 = Date.now()
     while (Date.now() - t0 < TIMEOUT_MS) {
       await sleep(400)
-      const { lines } = await orca.host.call('terminal.read', { terminalId, maxLines: 2000 })
+      const r = await orcaJson(cfg, ['terminal', 'read', '--terminal', handle, '--limit', '2000'])
+      const lines: string[] = r.terminal.tail ?? []
       const b = lines.findIndex((l) => l.includes(`@@TCB-${tag}`))
       const e = lines.findIndex((l) => l.includes(`@@TCE-${tag}`))
       if (b >= 0 && e > b) return lines.slice(b + 1, e)
     }
     throw fail('CLI 응답이 90초 안에 오지 않았습니다.')
   } finally {
-    await orca.host.call('terminal.close', { terminalId }).catch(() => undefined)
+    await orcaJson(cfg, ['terminal', 'close', '--terminal', handle]).catch(() => undefined)
   }
 }
 
@@ -116,29 +155,25 @@ export function batches(paths: string[]): string[][] {
 }
 
 export default function activate(orca: OrcaWorkerApi): void {
-  let busy = false
-  // 한 번에 하나만: 동시에 두 번 지우거나 조회하지 않는다.
-  const exclusive = async <T,>(fn: () => Promise<T>): Promise<T> => {
-    if (busy) throw fail('이미 실행 중입니다. 끝난 뒤 다시 누르세요.')
-    busy = true
-    try {
-      return await fn()
-    } finally {
-      busy = false
-    }
+  // 한 번에 하나만(줄 세운다): 동시에 두 번 지우거나 조회하지 않는다. 패널이 둘 열려도 오류 대신 차례를 기다린다.
+  let tail: Promise<unknown> = Promise.resolve()
+  const exclusive = <T,>(fn: () => Promise<T>): Promise<T> => {
+    const r = tail.then(fn, fn)
+    tail = r.catch(() => undefined)
+    return r
   }
 
   orca.panels.handle('tmp.scan', (input) =>
     exclusive(async () => {
       const cfg = await config(orca)
-      return parseScan(await run(orca, cfg, scanArgs(input?.category, input?.offset)))
+      return parseScan(await run(cfg, scanArgs(input?.category, input?.offset)))
     })
   )
 
   orca.panels.handle('tmp.clean', () =>
     exclusive(async () => {
       const cfg = await config(orca)
-      return parseDelete(await run(orca, cfg, ['clean', '--json', '--brief']))
+      return parseDelete(await run(cfg, ['clean', '--json', '--brief']))
     })
   )
 
@@ -149,7 +184,7 @@ export default function activate(orca: OrcaWorkerApi): void {
       const cfg = await config(orca)
       const total: DeleteData = { deleted_count: 0, freed_bytes: 0, refused_count: 0, refused: [] }
       for (const batch of batches(paths)) {
-        const r = parseDelete(await run(orca, cfg, ['delete', '--json', '--brief', ...batch.map(q)]))
+        const r = parseDelete(await run(cfg, ['delete', '--json', '--brief', ...batch.map(q)]))
         total.deleted_count += r.deleted_count
         total.freed_bytes += r.freed_bytes
         total.refused_count += r.refused_count

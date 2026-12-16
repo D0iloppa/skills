@@ -24,6 +24,7 @@ test('열면 조회하고, 고른 항목은 확인을 거쳐 지운다', async (
   assert.ok(panel.find({ text: /사용 중인 세션의 오래된 파일/ }))
   await panel.selectRows({ label: '정리 후보' }, [SCAN.items[1].path])
   await panel.press({ text: /고른 항목 삭제/ })
+  assert.ok(panel.find({ text: SCAN.items[1].path }), '고른 항목의 전체 경로가 아래에 보인다')
   assert.deepEqual(calls, [], '확인 전에는 지우지 않는다')
   assert.ok(panel.find({ text: /1개, 19\.1MB를 지웁니다/ }))
   await panel.press({ text: '삭제' })

@@ -22,6 +22,14 @@
         "maxLength": 400
       },
       {
+        "key": "environment",
+        "title": "Orca 환경 이름",
+        "description": "메인 PC Orca에 연결해 둔 서버 환경 이름(orca --environment 값).",
+        "type": "string",
+        "default": "doil-wsl",
+        "maxLength": 100
+      },
+      {
         "key": "workspacePath",
         "title": "실행할 워크스페이스 경로",
         "description": "CLI를 실행할 서버(doil-wsl)의 워크스페이스 경로. Orca에 열려 있는 것이어야 한다.",

@@ -88,15 +88,30 @@ function Summary({ d }: { d: ScanData }) {
       columns={[
         { key: 'label', label: '분류' },
         { key: 'total', label: '전체', align: 'end' },
-        { key: 'safe', label: '바로 삭제(safe)', align: 'end', hideBelow: 'sm' },
-        { key: 'ask', label: '고르기(ask)', align: 'end' },
-        { key: 'keep', label: '유지(keep)', align: 'end', hideBelow: 'md' }
+        { key: 'safe', label: '삭제 가능', align: 'end', hideBelow: 'sm' },
+        { key: 'ask', label: '고르기', align: 'end' },
+        { key: 'keep', label: '유지', align: 'end', hideBelow: 'md' }
       ]}
       rows={d.categories.map((c) => ({
         key: c.id,
         cells: { label: c.label, total: `${c.count}개 · ${human(c.bytes)}`, safe: v(c, 'safe'), ask: v(c, 'ask'), keep: v(c, 'keep') }
       }))}
     />
+  )
+}
+
+/** 표 칸은 잘리므로, 마지막으로 고른 항목의 전체 경로·이유·파일 이름을 아래에 보인다. */
+function Detail({ items, sel }: { items: ScanData['items']; sel: string[] }) {
+  const i = items.find((x) => x.path === sel[sel.length - 1])
+  if (!i) return null
+  return (
+    <Callout tone="neutral" title="고른 항목">
+      <Stack gap="xs">
+        <Text size="xs">{i.path}</Text>
+        <Text size="xs" muted>{i.reason}</Text>
+        {i.names && i.names.length > 0 && <Text size="xs">{`파일: ${i.names.join(', ')}`}</Text>}
+      </Stack>
+    </Callout>
   )
 }
 
@@ -223,16 +238,18 @@ export default function Panel() {
             columns={[
               { key: 'size', label: '크기', align: 'end', width: 'xs' },
               { key: 'last', label: '마지막 사용', width: 'sm' },
-              { key: 'verdict', label: '판정', width: 'xs', hideBelow: 'md' },
-              { key: 'path', label: '경로', minWidth: 'md' },
-              { key: 'reason', label: '이유', minWidth: 'md' }
+              { key: 'verdict', label: '판정', width: 'xs' },
+              { key: 'reason', label: '이유', width: 'lg' },
+              { key: 'names', label: '파일', minWidth: 'md' },
+              { key: 'path', label: '경로', minWidth: 'md' }
             ]}
             rows={items.map((i) => ({
               key: i.path,
               disabled: i.verdict === 'keep', // 고를 수 없다(CLI도 거부한다)
-              cells: { size: human(i.bytes), last: i.last_used.slice(0, 10), verdict: i.verdict, path: i.path, reason: i.reason }
+              cells: { size: human(i.bytes), last: i.last_used.slice(0, 10), verdict: i.verdict, path: i.path, names: (i.names ?? []).join(', '), reason: i.reason }
             }))}
           />
+          <Detail items={items} sel={sel} />
           {d.omitted.count > 0 && (
             <Text muted size="xs">{`${d.offset + items.length}번째까지 표시했습니다. 나머지 ${d.omitted.count}개(${human(d.omitted.bytes)})는 더 작은 항목입니다.`}</Text>
           )}

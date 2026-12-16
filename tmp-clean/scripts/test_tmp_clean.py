@@ -171,6 +171,25 @@ class T(unittest.TestCase):
         self.assertTrue(all(it[str(p)]["verdict"] == "ask" for p in (a, b, c)))
         self.assertNotIn("duplicates", it[str(other)]); self.assertNotIn("duplicates", it[str(lone)])
 
+    def test_attach_names_and_child_doc_reason(self):
+        att = self.home / ".orca/agent-session-attachments/up1"
+        for n in range(7):
+            touch(att / f"파일 {n}.png")
+        age_tree(att); self.db(["up1"])
+        a = self.scan()[str(att)]
+        self.assertEqual(a["names"][:2], ["파일 0.png", "파일 1.png"]); self.assertEqual(a["names"][-1], "…외 2개")
+        d = self.cl / "proj" / "run-sess-eeeeeeee"; sp = d / "scratchpad"
+        os.truncate(touch(sp / "pdfs" / "a.pdf", age=OLD), 11 << 20)
+        os.truncate(touch(sp / "plain" / "a.bin", age=OLD), 11 << 20)
+        age_tree(sp / "pdfs"); age_tree(sp / "plain"); age_tree(d)
+        p = subprocess.Popen(["sleep", "30"], cwd=sp)  # 세션을 사용 중(keep)으로
+        try:
+            it = self.scan()
+            self.assertIn("문서류", it[str(sp / "pdfs")]["reason"])
+            self.assertNotIn("문서류", it[str(sp / "plain")]["reason"])
+        finally:
+            p.kill(); p.wait()
+
     def test_brief_report(self):
         dr = self.home / ".orca/drops"
         f = touch(dr / "a.bin", data="x" * 10)
