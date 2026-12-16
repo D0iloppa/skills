@@ -18,6 +18,8 @@ export type Item = {
   last_used: string
   verdict: Verdict
   reason: string
+  /** 채팅 첨부: 업로드 폴더 안의 파일 이름(최대 5개) */
+  names?: string[]
 }
 export type ScanData = {
   safe_bytes: number

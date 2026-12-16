@@ -19,6 +19,7 @@ export const SCAN: ScanData = {
   items: [
     { path: '/fake/home/.orca/drops/a.tar.gz', category: 'drops', bytes: 90_000_000, last_used: '2026-11-01T10:00:00', verdict: 'ask', reason: '원본이 여기뿐일 수 있음(항상 사람이 결정) · 내용이 같은 파일: a copy.tar.gz' },
     { path: '/fake/tmp/claude-1000/p/live/scratchpad/big.bin', category: 'scratch', bytes: 20_000_000, last_used: '2026-12-01T10:00:00', verdict: 'ask', reason: '사용 중인 세션의 오래된 파일(14일 안 바뀜)' },
-    { path: '/fake/tmp/claude-1000/p/old1', category: 'scratch', bytes: 2_000_000, last_used: '2026-10-01T10:00:00', verdict: 'safe', reason: '75일 넘게 안 쓰임' }
+    { path: '/fake/tmp/claude-1000/p/old1', category: 'scratch', bytes: 2_000_000, last_used: '2026-10-01T10:00:00', verdict: 'safe', reason: '75일 넘게 안 쓰임' },
+    { path: '/fake/home/.orca/agent-session-attachments/3f2a-upload', category: 'attach', bytes: 1_000_000, last_used: '2026-12-15T10:00:00', verdict: 'keep', reason: '최근 24시간 안에 바뀜', names: ['스크린샷 1.png', '보고서 & 100%.pdf'] }
   ]
 }

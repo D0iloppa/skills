@@ -129,6 +129,9 @@ def judge(cat, p, hay, cl, now):
     elif cat == "drops":
         v, why = "ask", "원본이 여기뿐일 수 있음(항상 사람이 결정)"
     elif cat == "attach":
+        if os.path.isdir(p) and not os.path.islink(p):  # 경로가 업로드 ID 폴더라 안의 파일 이름을 보여 준다
+            fs = sorted(os.listdir(p))
+            meta["names"] = fs[:5] + ([f"…외 {len(fs) - 5}개"] if len(fs) > 5 else [])
         if cl is None:
             v, why = "ask", "Orca DB를 못 읽어 채팅 소속을 알 수 없음"
         elif name in cl:
@@ -158,12 +161,12 @@ def children(parent, hay, now):
         m = os.lstat(p)
         if m.st_uid != UID or p in hay or not (os.path.islink(p) or os.path.isdir(p) or os.path.isfile(p)):
             continue
-        size, files, mt, _ = walk_stat(p)
+        size, files, mt, doc = walk_stat(p)
         age = (now - mt) / DAY
         if age >= 3 and size >= CHILD_MIN:
             out.append({"path": p, "category": "scratch", "parent": parent["path"], "bytes": size, "files": files,
                         "last_used": time.strftime("%Y-%m-%dT%H:%M:%S", time.localtime(mt)), "age_days": round(age, 1),
-                        "verdict": "ask", "reason": f"사용 중인 세션의 오래된 파일({int(age)}일 안 바뀜)"})
+                        "verdict": "ask", "reason": f"사용 중인 세션의 오래된 파일({int(age)}일 안 바뀜)" + (" · 문서류(hwp/docx/xlsx/pdf 등)가 들어 있음" if doc else "")})
     return out
 
 
@@ -231,7 +234,7 @@ def cmd_scan(a):
                     "omitted": {"count": len(rest), "bytes": sum(i["bytes"] for i in rest)}, "items": len(page),
                     "total": len(pool), "offset": a.offset}))
         for i in page:
-            print(dump({k: i[k] for k in ("path", "category", "bytes", "last_used", "verdict", "reason") if k in i}))
+            print(dump({k: i[k] for k in ("path", "category", "bytes", "last_used", "verdict", "reason", "names") if k in i}))
         return 0
     if a.json:
         print(json.dumps({"scanned_at": time.strftime("%Y-%m-%dT%H:%M:%S"), "safe_bytes": safe, "categories": cats, "items": items}, ensure_ascii=False, indent=1))
